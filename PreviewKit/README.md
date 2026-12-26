@@ -1,0 +1,84 @@
+# FujiPreviewKit
+
+Preview 20 measured X100VI looks from **linear, white-balanced camera RGB**. Load the catalog once, decode a frame once and render any number of looks on the CPU. The library has no third-party Swift dependencies, network calls or camera access. Its 8.6 MB of tables are confined to this optional package.
+
+The measurements cover X100VI firmware 1.32, ISO 125, DR100 and unshifted Auto WB. They describe the response of color patches under those conditions. They cannot reproduce the full camera pipeline, including grain, local detail, noise reduction, lens correction or arbitrary custom recipes. Treat the results as approximations, especially for other firmware, lighting and exposure settings.
+
+## Try it with no photos
+
+Run from this directory with Swift 6. Each output must be a new file. On macOS, replace `.ppm` with `.png` for a tagged sRGB image.
+
+```sh
+swift test
+swift run -c release fuji-preview list
+swift run -c release fuji-preview demo
+swift run -c release fuji-preview demo classic-chrome demo.ppm
+```
+
+The first demo prints the encoded sRGB result for a synthetic 18% neutral. The second writes a neutral ramp and three two-channel gradients.
+
+## Start with an X100VI RAF
+
+Install the [Python benchmark tools](../benchmarks/README.md) first. The exporter uses LibRaw to obtain normalized camera channels. Keep the exported frame private. It contains image pixels even though the container has no EXIF fields.
+
+```sh
+fujibench render INPUT.RAF --look classic-chrome --frame --out output
+swift run -c release fuji-preview render classic-chrome output/input.fkrgb chrome.ppm
+swift run -c release fuji-preview render acros output/input.fkrgb acros.ppm
+```
+
+The exporter applies as-shot white balance once and uses half-size reconstruction, fixed white level, no automatic brightness and linear output in the camera's own RGB channels. No sRGB matrix or transfer curve belongs before the table. Already rendered JPEGs, PNGs, Core Image RAW output and gamma-encoded benchmark inputs are incompatible. The Swift package does not decode RAFs.
+
+## Use in a Swift app
+
+Add this directory as a local Swift package and link the **FujiPreviewKit** library product. The minimum deployment targets are iOS 18 and macOS 15. Keep CPU work off your main actor.
+
+```swift
+import Foundation
+import FujiPreviewKit
+
+func preview(frameURL: URL) throws -> PreviewImage {
+    let catalog = try PreviewCatalog.bundled()
+    let input = try CameraRGB(interchange: Data(contentsOf: frameURL))
+    return try catalog.render(input, using: "classic-chrome")
+}
+```
+
+For an existing compatible decoder, use `try CameraRGB(model: "X100VI", width: w, height: h, linearRGB: floats)`. The caller supplies the model and color domain. Numeric validation cannot detect a mislabeled buffer. Use `catalog.looks` for identifiers and display names. `PreviewImage.sRGB` is a row-major array of normalized encoded sRGB floats. Do not apply gamma again.
+
+Malformed frames, dimensions, sample values, table data and unknown looks throw `PreviewError`. On Apple platforms, the bundled catalog also verifies the pinned manifest and binary digest using CryptoKit.
+
+## Apply a fitted recipe correction
+
+If you have paired camera renders, `evaluate-looks --fit` saves per-look profiles after scoring. Use the resulting `.correction.json` for the intended recipe. The profile chooses the base simulation from the recorded settings. Swift applies that simulation first, then interpolates the profile's uniform 9 × 9 × 9 grid of absolute encoded sRGB outputs. Monochrome fits repeat a single output value across all three channels.
+
+```sh
+fujibench evaluate-looks inventory.json --fit --out fit
+swift run -c release fuji-preview correct fit/classic-chrome.correction.json 1.31 output/input.fkrgb corrected.fksrgb
+```
+
+Replace the example profile name and firmware. **Use the firmware from the source frame's `output/summary.json`**, preserving trailing zeroes. It must match the profile's training firmware exactly. The `FKCAM001` file itself contains no firmware or decoder metadata, so Swift cannot independently confirm how the frame was made. Use the exporter's default 1,200-pixel long edge and keep its receipt with the frame.
+
+```swift
+let profile = try FrozenCorrection(json: Data(contentsOf: profileURL))
+let preview = try catalog.render(input, correction: profile, firmware: sourceFirmware)
+```
+
+This version accepts `fujibench.correction.v1` from the pinned X100VI catalog, camera stage and benchmark decoder versions (rawpy 0.28.0, LibRaw 0.22.2, OpenCV 5.1.0.95). It rejects incompatible simulation tags, firmware, grids, generic sRGB profiles and synthetic demo profiles. Use only trusted local profiles and keep them private. Validation checks compatibility and cannot verify the training evidence or predict accuracy on a new scene.
+
+## Interchange
+
+Both frame formats have a 16-byte header and no padding. All integers and floats are little-endian.
+
+| Offset | Representation |
+| --- | --- |
+| 0 | Eight ASCII bytes `FKCAM001` for X100VI linear camera RGB input, or `FKSRG001` for encoded sRGB output |
+| 8 | Width as UInt32 |
+| 12 | Height as UInt32 |
+| 16 | Height × width × 3 Float32 values from 0 through 1, packed RGB, rows from top to bottom |
+
+The maximum is 12,000,000 pixels and 16,384 pixels per dimension. Use `.fksrgb` as the CLI output extension or call `PreviewImage.interchange()` for float output. Only `FKCAM001` is accepted as input.
+
+The bundled [manifest](Sources/FujiPreviewKit/Resources/tables.json) lists looks in storage order. The binary starts with `FKLUT001`, followed by UInt32 grid length 33 and look count 20. An array of 33 Float32 values gives nonuniform knot locations shared by all axes. The remaining Float32 samples form a contiguous `[look, red, green, blue, outputChannel]` array. The renderer interpolates encoded RGB trilinearly between knots.
+
+The [resource notice](Sources/FujiPreviewKit/Resources/NOTICE.txt) includes the source, attribution and MIT permission notice. Retain it when redistributing the tables.

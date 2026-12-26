@@ -11,3 +11,9 @@
 
 !/tools/
 !/tools/verify-apple.swift
+!/tools/build-tables.py
+!/tools/verify-preview.py
+!/fujibench/data/
+!/fujibench/data/tables.bin
+!/fujibench/data/tables.json
+!/fujibench/data/NOTICE.txt

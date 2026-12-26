@@ -25,7 +25,7 @@ Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/fi
 | Exchange recipes between apps | [JSON format](docs/RECIPE-EXCHANGE.md) · [Test your parser and exporter](conformance/recipe-v1) · [Detect lost settings](examples/SDKStarter/#check-what-a-recipe-would-leave-out) |
 | Implement another client | [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Compare USB command traces](conformance/) |
 | Check camera support | [Firmware catalog for apps](records/usb-slots-v1.json) · [Python lookup](examples/usb_catalog/) · [Preflight a report](examples/usb_catalog/preflight.py) · [Hardware evidence](records/) · [Qualify a camera](docs/QUALIFICATION-GUIDE.md) |
-| Measure offline color previews | [Compare a fitted look with held-out X100VI renders](benchmarks/) · [Scoring method](benchmarks/METHOD.md) · Optional Python tool |
+| Preview X100VI looks offline | [Compare 20 simulations](https://maam00.github.io/fujikit/looks/) · [Optional Swift library](PreviewKit/) · [Python renderer and validation](benchmarks/) |
 | Back up a camera from a Mac | [Install the CLI](#quickstart-macos-cli) · [Check model and firmware](#camera-compatibility--adding-your-body) |
 
 ### The toolkit

@@ -42,15 +42,20 @@ def check_profiles(training, inventory, profiles, dest, report=False):
     fresh = _read(inventory)["pairs"]
     discover.verify(fresh)
     selected, models = _select(_read(training)["pairs"], fresh, [_read(f) for f in profiles])
-    data, info, rejected = _inputs(selected, True)
+    from .correction import Correction
+    from .preview import decode_camera
+    camera = any(isinstance(m, Correction) for m in models.values())
+    data, info, rejected = (_inputs(selected, True, second_decode=decode_camera) if camera
+                            else _inputs(selected, True))
     summary = {"format": "fujibench.check.v1", "decoder": _decoder(), "looks": {}, "skipped": {}}
     examples = []
     for slug, model in models.items():
         photos = []
         for pair in data.get(slug, []):
-            a, b = pair.images
-            prediction = model.predict(a)
-            point = errors(model.predict(pair.x), pair.y, mono=model.mono)
+            a, b = pair.images[:2]
+            corrected = isinstance(model, Correction)
+            prediction = model.predict(pair.images[2] if corrected else a)
+            point = errors(model.predict(pair.alternate if corrected else pair.x), pair.y, mono=model.mono)
             full = errors(_blocks(prediction), _blocks(b), mono=model.mono)
             photos.append(dict(
                 coverage=pair.coverage, patches=len(pair.x), geometry=pair.qc,
@@ -66,7 +71,8 @@ def check_profiles(training, inventory, profiles, dest, report=False):
         medians = {k: float(np.median([r[k] for r in photos]))
                    for k in ("base", "lut", "all_blocks", "p90_blocks", "coverage")}
         summary["looks"][slug] = dict(
-            **info[slug], **medians, pairs=len(photos), photos=photos, rejections=counts,
+            **info[slug], **medians, estimator="corrected" if isinstance(model, Correction) else "srgb",
+            pairs=len(photos), photos=photos, rejections=counts,
             excluded=sum(counts.values()), metric="|ΔL*|" if model.mono else "CIEDE2000",
             p95=float(np.percentile([r["lut"] for r in photos], 95)))
     dest.mkdir(mode=0o700)

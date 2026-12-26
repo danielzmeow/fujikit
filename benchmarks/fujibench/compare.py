@@ -108,7 +108,7 @@ def compare(manifest: Path, dest: Path, report=False):
         if count < 3:
             summary["skipped"][slug] = dict(groups=count, pairs=len(pairs), rejections=reasons)
             continue
-        stats = _paired(pairs, meta["mono"], ids, examples[slug] if report else None)
+        stats = _paired(pairs, discover.grayscale(meta), ids, examples[slug] if report else None)
         stats.update(**meta, excluded=sum(reasons.values()), rejections=reasons)
         summary["looks"][slug] = stats
     dest.mkdir(mode=0o700)

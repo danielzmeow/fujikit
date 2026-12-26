@@ -56,7 +56,10 @@ if len(x):
 `errors` converts each sRGB triple to CIELAB with D65 and the 2° observer
 using scikit-image. It returns one CIEDE2000 difference per row with unit
 parametric weights. With `mono=True` it returns absolute lightness difference
-|ΔL*|, which ignores tint, including sepia. Keep these two metrics separate.
+|ΔL*|, which ignores tint. Starting in 0.4, Sepia and recorded nonzero monochrome
+tints use a three-channel fit and CIEDE2000. A missing tint tag is assumed
+neutral. Older monochrome fits cannot recover a discarded tint. Refit those
+looks before comparing versions. Keep the two metrics separate.
 Lower is closer. Predictions at zero and one are scored in full.
 
 Keep repeated captures and all edits of a scene together when splitting data.

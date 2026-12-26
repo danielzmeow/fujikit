@@ -1,10 +1,13 @@
 # FujiBench
 
-**See how close an offline preview gets to your camera.** Pair an X100VI RAF with a JPEG you already developed on the camera. Compare four ways of rendering color on held-out groups. Use the resulting profile to preview a look across more RAFs without a cable.
+**Preview 20 X100VI film simulations without plugging in a camera.** Open the
+[interactive comparison](https://maam00.github.io/fujikit/looks/) or run the renderer
+on your own RAF. If you have matching camera JPEGs, measure the differences and
+fit an optional correction for your own recipe.
 
 This experimental Python tool lives outside the Swift package. It makes no network requests and never talks to a camera. For full-resolution development with the camera’s own processor, use [FujiKit batch RAW](../docs/BATCH-RAW.md).
 
-## Try it without photographs
+## Get started
 
 From a FujiKit checkout, use Python 3.12 and a fresh local working directory. The demo generates its own swatches with known mathematical transforms.
 
@@ -18,6 +21,49 @@ fujibench demo --out "$work/demo" --report
 ```
 
 Open `$work/demo/comparisons.html` in a browser. Each row shows the input, a prediction from a model that never saw that group, and the synthetic reference. The demo checks installation and numerical behavior. Its results say nothing about a camera.
+
+### Compare all 20 looks on your own RAF
+
+Install ExifTool for camera metadata, then run these commands in the same
+Python environment. They work with uncompressed and losslessly compressed
+original X100VI RAFs. The preview uses a maximum long edge of 1,200 pixels
+by default. Select a different size with `--edge` (128–4096).
+
+```sh
+fujibench looks
+fujibench render input.RAF --out "$work/looks"
+fujibench render input.RAF --look classic-chrome --look acros-r --frame --out "$work/two"
+```
+
+Open `index.html` inside either folder. Drag the comparison line, change either
+simulation or move through the right side with the arrow keys. `summary.json`
+lists the source firmware, measurement digest and warnings. The optional
+`input.fkrgb` contains private pixels for [Swift](../PreviewKit/). Keep these
+folders outside your repository. Each command requires a fresh output path.
+
+The [measurements](LOOKS.md) cover ISO 125, DR100 and unshifted Auto WB on firmware
+1.32. Exposure, white balance, high dynamic range, tint, lens corrections and
+texture can all affect the match. The camera remains the reference for finished
+images. [Check a public Provia file or your own matching pairs](EVALUATE.md).
+
+### Start from an existing Recipe Exchange file
+
+From the repository's `benchmarks` folder, inspect a file, preview the base
+simulations, then pass the same document to an offline batch plan on your Mac.
+
+```sh
+recipe=../examples/recipes/street-chrome.json
+fujibench recipe "$recipe"
+fujibench render input.RAF --base-of "$recipe" --out "$work/try"
+fuji develop input.RAF --recipe "$recipe" --out "$work/prints" --dry-run
+```
+
+The parser accepts a single recipe, list, day plan or moment plan. It validates
+the entire [v1 document](../docs/RECIPE-EXCHANGE.md) and lists settings outside
+the measurement conditions for each look. Recipes using the same base simulation
+share a preview. Shooting instructions and custom adjustments are never applied
+by `--base-of`. For an empirical custom preview, use [paired correction](EVALUATE.md#save-an-optional-recipe-correction).
+To render on the camera, see the [explicit USB step](../docs/BATCH-RAW.md#opt-into-usb-rendering).
 
 ### Rehearse a chart experiment
 

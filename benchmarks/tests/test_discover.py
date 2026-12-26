@@ -57,6 +57,14 @@ class DiscoverTests(unittest.TestCase):
         with self.simulate_metadata():
             return discover(self.root, [self.root, self.root])
 
+    def test_monochrome_saturation_without_film_mode(self):
+        mono = self.add("plain.JPEG", self.target)
+        del mono["FujiFilm:FilmMode"]
+        mono["FujiFilm:Saturation"] = "None (B&W)"
+        rows = [r for r in self.inventory()["pairs"] if r["mono"]]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["settings"]["Saturation"], "None (B&W)")
+
     def test_distinct_looks_share_one_capture_without_private_metadata(self):
         mono = self.add("mono.JPEG", self.target)
         del mono["FujiFilm:FilmMode"]

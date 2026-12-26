@@ -5,10 +5,16 @@ on:
     branches: [main]
     paths:
       - 'benchmarks/**'
+      - 'PreviewKit/**'
+      - 'conformance/recipe-v1/**'
+      - 'site/recipes/exchange.js'
       - '.github/workflows/benchmarks.yml'
   pull_request:
     paths:
       - 'benchmarks/**'
+      - 'PreviewKit/**'
+      - 'conformance/recipe-v1/**'
+      - 'site/recipes/exchange.js'
       - '.github/workflows/benchmarks.yml'
   workflow_dispatch:
 
@@ -18,7 +24,7 @@ permissions:
 jobs:
   synthetic:
     name: Python 3.12 wheel and synthetic calibration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -41,6 +47,7 @@ jobs:
           mkdir -p "$work/src/fujibench"
           cp pyproject.toml ../LICENSE "$work/src/"
           cp fujibench/*.py "$work/src/fujibench/"
+          cp -RL fujibench/data "$work/src/fujibench/"
           python -m pip wheel --no-deps --wheel-dir "$work/dist" "$work/src"
           python -m pip install --only-binary=:all: -c requirements.txt "$work"/dist/fujibench-*.whl
           python -m pip check
@@ -50,8 +57,19 @@ jobs:
         run: |
           cd "$(mktemp -d "$RUNNER_TEMP/fujibench-demo.XXXXXXXX")"
           fujibench --help
+          test "$(fujibench looks | wc -l)" -eq 20
           python -m fujibench demo --out "$PWD/demo" --report
           test -s demo/comparisons.html
           python -m fujibench charts --out "$PWD/charts"
           test -s charts/manifest.json
           test -s charts/summary.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Check the Python parser against Recipe Exchange v1
+        run: node ../conformance/recipe-v1/check.mjs -- python -m fujibench.exchange
+      - name: Compare the installed wheel and Swift at every measured node
+        run: |
+          swift test --package-path ../PreviewKit
+          swift build -c release --package-path ../PreviewKit
+          python tools/verify-preview.py ../PreviewKit/.build/release/fuji-preview

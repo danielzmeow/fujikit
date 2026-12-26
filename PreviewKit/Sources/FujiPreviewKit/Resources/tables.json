@@ -1,0 +1,97 @@
+{
+  "format": "FKLUT001",
+  "model": "X100VI",
+  "input": "linear-camera-rgb-v1",
+  "output": "srgb-v1",
+  "looks": [
+    {
+      "id": "provia",
+      "name": "Provia"
+    },
+    {
+      "id": "velvia",
+      "name": "Velvia"
+    },
+    {
+      "id": "astia",
+      "name": "Astia"
+    },
+    {
+      "id": "pro-neg-hi",
+      "name": "Pro Neg. Hi"
+    },
+    {
+      "id": "pro-neg-std",
+      "name": "Pro Neg. Std"
+    },
+    {
+      "id": "monochrome",
+      "name": "Monochrome"
+    },
+    {
+      "id": "monochrome-ye",
+      "name": "Monochrome + Ye"
+    },
+    {
+      "id": "monochrome-r",
+      "name": "Monochrome + R"
+    },
+    {
+      "id": "monochrome-g",
+      "name": "Monochrome + G"
+    },
+    {
+      "id": "sepia",
+      "name": "Sepia"
+    },
+    {
+      "id": "classic-chrome",
+      "name": "Classic Chrome"
+    },
+    {
+      "id": "acros",
+      "name": "Acros"
+    },
+    {
+      "id": "acros-ye",
+      "name": "Acros + Ye"
+    },
+    {
+      "id": "acros-r",
+      "name": "Acros + R"
+    },
+    {
+      "id": "acros-g",
+      "name": "Acros + G"
+    },
+    {
+      "id": "eterna",
+      "name": "Eterna"
+    },
+    {
+      "id": "classic-neg",
+      "name": "Classic Neg."
+    },
+    {
+      "id": "eterna-bleach-bypass",
+      "name": "Eterna Bleach Bypass"
+    },
+    {
+      "id": "nostalgic-neg",
+      "name": "Nostalgic Neg."
+    },
+    {
+      "id": "reala-ace",
+      "name": "Reala Ace"
+    }
+  ],
+  "sha256": "5b7bc6695964a15e77706d49559f2ad77a5fcf5488f3412e519f82bbcb08037f",
+  "grid": 33,
+  "source": "https://github.com/pch/rawmakase/blob/68c051c991102486a850ef1a07ccd40e4c30326a/scripts/film-looks/x100vi/lattice.npz",
+  "sourceSHA256": "9bf99495d63ccfad6513bc287438b666caa4c7544b0cd6c672fbf655e2a1646b",
+  "license": "MIT",
+  "firmware": "1.32",
+  "iso": 125,
+  "dynamicRange": 100,
+  "whiteBalance": "Auto, unshifted"
+}

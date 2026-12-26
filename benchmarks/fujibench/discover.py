@@ -151,6 +151,13 @@ def _groups(times):
     return groups
 
 
+def grayscale(meta):
+    """A monochrome film ID alone cannot establish a neutral grey output."""
+    tags = meta["settings"]
+    return (meta["mono"] is True and tags.get("Saturation") != "B&W Sepia"
+            and tags.get("BWAdjustment", 0) == 0 and tags.get("BWMagentaGreen", 0) == 0)
+
+
 def _render(tags):
     if (tags.get("File:FileType") != "JPEG"
             or tags.get("FujiFilm:ImageGeneration") != "Re-developed from RAW"
@@ -162,7 +169,7 @@ def _render(tags):
         settings["ColorSpace"] = tags["ExifIFD:ColorSpace"]
     # Monochrome looks are often encoded as Saturation instead of FilmMode.
     film = settings.get("FilmMode") or settings.get("Saturation", "")
-    mono = str(film).lower().startswith(_MONO_PREFIXES)
+    mono = film == "None (B&W)" or str(film).lower().startswith(_MONO_PREFIXES)
     if "FilmMode" not in settings and not mono:
         return None
     slug = re.sub("[^a-z0-9]+", "-", str(film).lower()).strip("-")

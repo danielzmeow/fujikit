@@ -214,7 +214,7 @@ def _run(data, info, rejected, dest, report, *, synthetic, inventory_id=None):
             summary["skipped"][slug] = dict(groups=groups, pairs=len(pairs), rejections=counts)
             continue
         meta = info[slug]
-        stats, fitted = _score(pairs, meta["mono"], slug, group_ids, examples)
+        stats, fitted = _score(pairs, discover.grayscale(meta), slug, group_ids, examples)
         stats.update(excluded=sum(counts.values()), rejections=counts, **meta)
         summary["looks"][slug] = stats
         profiles[slug] = fitted
@@ -261,21 +261,31 @@ def _load(calibration):
 
 
 def _read_profile(doc):
+    from . import correction
+    if isinstance(doc, dict) and doc.get("format") == correction.FORMAT:
+        return correction.load(doc)
     if (not isinstance(doc, dict) or doc.get("format") != "fujibench.preview.v1"
             or doc.get("synthetic") is not False or doc["decoder"] != _decoder()):
         raise ValueError("Expected a camera profile from the same decoder and version")
     profile = Profile.from_dict(doc["profile"])
-    if (profile.method != "lut" or profile.mono is not doc["mono"]
+    if (profile.method != "lut" or (profile.mono is not doc["mono"] and profile.mono is not discover.grayscale(doc))
             or not re.fullmatch(r"[a-z0-9-]{1,100}", doc["look"])):
         raise ValueError("Inconsistent profile")
     return (doc["model"], doc["firmware"]), doc["look"], profile
 
 
-def _raw(source, profiles):
+def _render(source, profiles, *, include_original=False):
+    from .correction import Correction
+    from .preview import decode_camera
     model, firmware, zoom = discover.camera_info(source)
     if any(camera != (model, firmware) for camera, _, _ in profiles):
         raise ValueError("Camera or firmware differs from calibration")
-    return imaging.frame(imaging.decode(source), zoom)
+    needs_rgb = any(isinstance(p, Correction) for _, _, p in profiles)
+    needs_srgb = include_original or any(not isinstance(p, Correction) for _, _, p in profiles)
+    srgb = imaging.frame(imaging.decode(source), zoom) if needs_srgb else None
+    sensor = imaging.frame(decode_camera(source), zoom) if needs_rgb else None
+    images = [p.predict(sensor if isinstance(p, Correction) else srgb) for _, _, p in profiles]
+    return srgb, images
 
 
 def preview(calibration: Path, source: Path, out: Path):
@@ -283,14 +293,14 @@ def preview(calibration: Path, source: Path, out: Path):
     if out.suffix.lower() not in (".jpg", ".jpeg"):
         raise ValueError("Preview output must be a new JPEG")
     profiles = [_load(calibration)]
-    image = profiles[0][2].predict(_raw(source, profiles))
+    _, (image,) = _render(source, profiles)
     rgb = np.rint(image * 255).astype(np.uint8)
     with open(out, "xb", opener=lambda p, f: os.open(p, f, 0o600)) as stream:
         Image.fromarray(rgb).save(stream, "JPEG", quality=94, subsampling=0)
 
 
 def sheet(calibrations, sources, out):
-    """Render a local contact sheet, decoding each RAF once for all looks."""
+    """Render a local contact sheet, decoding each input space once per RAF."""
     from .report import write_sheet
     profiles = [_load(path) for path in calibrations]
     looks = [slug for _, slug, _ in profiles]
@@ -301,6 +311,5 @@ def sheet(calibrations, sources, out):
 
     def frames():
         for source in sources:
-            raw = _raw(source, profiles)
-            yield raw, [profile.predict(raw) for _, _, profile in profiles]
+            yield _render(source, profiles, include_original=True)
     write_sheet(out, looks, frames())
