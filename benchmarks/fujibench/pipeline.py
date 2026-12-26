@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from importlib.metadata import version
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -175,7 +176,13 @@ def _decoder():
                 opencv=version("opencv-python-headless"))
 
 
-def _run(data, info, rejected, dest, report, *, synthetic):
+def _inventory_id(rows):
+    # One digest for the complete input set, independent of local path and ordering.
+    ids = sorted((row["capture"], row["target_sha256"]) for row in rows)
+    return hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode()).hexdigest()
+
+
+def _run(data, info, rejected, dest, report, *, synthetic, inventory_id=None):
     summary = {
         "format": "fujibench.summary.v1", "synthetic": synthetic,
         "decoder": None if synthetic else _decoder(),
@@ -202,7 +209,7 @@ def _run(data, info, rejected, dest, report, *, synthetic):
     save(dest / "summary.json", summary)
     for slug, profile in profiles.items():
         save(dest / f"{slug}.json", dict(format="fujibench.preview.v1", synthetic=synthetic,
-             decoder=summary["decoder"], look=slug, **info[slug], profile=profile.to_dict()))
+             inventory_id=inventory_id, decoder=summary["decoder"], look=slug, **info[slug], profile=profile.to_dict()))
         _write(dest / f"{slug}.cube", profile.cube().encode("ascii"))
     if report:
         write_report(dest / "comparisons.html", summary, examples)
@@ -214,7 +221,8 @@ def _run(data, info, rejected, dest, report, *, synthetic):
 def evaluate(manifest: Path, dest: Path, report=False):
     rows = json.loads(manifest.read_text(encoding="utf-8"))["pairs"]
     discover.verify(rows)
-    return _run(*_inputs(rows, report), dest, report, synthetic=False)
+    return _run(*_inputs(rows, report), dest, report, synthetic=False,
+                inventory_id=_inventory_id(rows))
 
 
 def demo(dest: Path, report=False):
@@ -236,7 +244,10 @@ def demo(dest: Path, report=False):
 
 
 def _load(calibration):
-    doc = json.loads(calibration.read_text(encoding="utf-8"))
+    return _read_profile(json.loads(calibration.read_text(encoding="utf-8")))
+
+
+def _read_profile(doc):
     if (not isinstance(doc, dict) or doc.get("format") != "fujibench.preview.v1"
             or doc.get("synthetic") is not False or doc["decoder"] != _decoder()):
         raise ValueError("Expected a camera profile from the same decoder and version")

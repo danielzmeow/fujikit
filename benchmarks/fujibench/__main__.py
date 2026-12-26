@@ -23,11 +23,15 @@ def main(argv=None):
     contact = commands.add_parser("sheet", help="compare fitted looks on additional RAFs")
     contact.add_argument("--profile", required=True, action="append", type=Path)
     contact.add_argument("rafs", nargs="+", type=Path)
-    for p in (run, trial):
+    check = commands.add_parser("check", help="test frozen profiles against new camera pairs")
+    check.add_argument("inventory", type=Path)
+    check.add_argument("--training", required=True, type=Path, help="original training inventory")
+    check.add_argument("--profile", required=True, action="append", type=Path)
+    for p in (run, trial, check):
         p.add_argument("--report", action="store_true", help="include private HTML with photos")
-    for p in (find, trial, run, render, contact):
+    for p in (find, trial, run, render, contact, check):
         p.add_argument("--out", type=Path, required=True,
-                       help="new directory" if p in (trial, run) else "new file")
+                       help="new directory" if p in (trial, run, check) else "new file")
     args = parser.parse_args(argv)
     if args.out.exists() or args.out.is_symlink():
         parser.error("Output already exists. Choose a new destination")
@@ -36,6 +40,14 @@ def main(argv=None):
             result = discover(args.raw_dir, args.jpeg_dir)
             save(args.out, result)
             print("Private inventory. Keep paths local.", result["counts"])
+            return
+        if args.command == "check":
+            from .check import check_profiles
+            summary = check_profiles(args.training, args.inventory, args.profile,
+                                     args.out, args.report)
+            for slug, s in summary["looks"].items():
+                print(f"{slug} · {s['pairs']} new pairs · {s['excluded']} excluded · "
+                      f"{s['metric']} · frozen LUT {s['lut']:.2f} · all blocks {s['all_blocks']:.2f}")
             return
         if args.command == "sheet":
             sheet(args.profile, args.rafs, args.out)

@@ -9,7 +9,7 @@ import numpy as np
 from numpy.testing import assert_allclose
 from PIL import Image
 
-from fujibench.report import write_report, write_sheet
+from fujibench.report import write_check, write_report, write_sheet
 
 
 def _summary():
@@ -94,6 +94,28 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(image.size, (347, 520))
                 self.assertFalse(image.getexif())
                 assert_allclose(np.asarray(image)[0, 0], expected * 255, atol=2)
+
+    def test_frozen_check_separates_flat_and_all_block_scores(self):
+        stats = dict(metric="CIEDE2000", pairs=2, excluded=1, coverage=.245,
+                     base=4.55, lut=2.33, p95=4.21, all_blocks=2.67, p90_blocks=6.2)
+        write_check(self.page, {"looks": {"sample-look": stats}}, [_example(), _example()])
+        html = self.page.read_text(encoding="utf-8")
+        for text in ("Frozen LUT check", "no refit", "flat, unclipped areas", "2 pairs",
+                     "1 excluded", "24.5% median coverage", "4.55", "2.33", "4.21",
+                     "All-block stress check", "photo median 2.67", "photo 90th percentile 6.20",
+                     "Pair 2 of 2", "Decoded input", "Frozen LUT prediction", "Camera reference"):
+            self.assertIn(text, html)
+        self.assertEqual(html.count("data:image/jpeg;base64,"), 6)
+        self.assertNotRegex(html, "Group | groups|Affine|Held-out|independent")
+
+    def test_frozen_check_does_not_publish_extra_fields_or_identifiers(self):
+        slug, _, *images = _example()
+        summary = _summary()
+        summary["looks"][slug].update(all_blocks=1.23, p90_blocks=4.56)
+        write_check(self.page, summary, [(slug, "hidden-identifier", *images)])
+        html = self.page.read_text(encoding="utf-8")
+        self.assertNotRegex(html, "hidden|Affine| groups|<script")
+        self.assertEqual(self.page.stat().st_mode & 0o077, 0)
 
     def test_synthetic_curve_scores_and_in_page_navigation(self):
         summary = _summary()

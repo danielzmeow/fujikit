@@ -59,6 +59,18 @@ fujibench sheet --profile "$work/study/classic-chrome.json" \
 
 Previews use recorded white balance and a centered digital zoom crop when present. JPEGs have a 1200 px long edge. The standalone preview has no camera reference for alignment or lens correction. Profiles are specific to the input stage, body model, firmware and observed recipe. The preview command rejects demo profiles and mismatched model, firmware or decoder versions.
 
+### Check the saved profile on new camera renders
+
+Keep the original inventory and profile. Choose new frames, ideally from a different shoot. Develop them on the same model and firmware with the same recipe. Put only the resulting new references in the second JPEG directory.
+
+```sh
+fujibench discover --raw-dir /path/to/new --jpeg-dir /path/to/new-renders --out "$work/new.json"
+fujibench check "$work/new.json" --training "$work/pairs.json" \
+  --profile "$work/study/classic-chrome.json" --out "$work/check" --report
+```
+
+Supply a matching `--profile` for each look. The check runs the saved LUT without fitting it again. It requires the original inventory digest and rejects repeat RAF or reference hashes, a different decoder, or changed recorded settings. It cannot catch every re-encoded duplicate, a repeated scene or an edited profile. Inspect the actual subjects and save the profile before collecting the new references. You can check a single pair, but that only measures that pair.
+
 All outputs are local. Both HTML files embed images. The inventory contains paths and file hashes. Treat the profiles and reports as private too. Keep original photos, metadata dumps, profiles and generated outputs out of issues and pull requests.
 
 ## Build on this

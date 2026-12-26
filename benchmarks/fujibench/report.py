@@ -53,9 +53,16 @@ img {display:block;width:100%;height:auto}
 <header><strong>{notice}</strong>
 <h1>{title}</h1>
 """
-_SCORES = """
+_COMPARISON = """
 <p>Compare models within each look. Lower error means a closer match.
 The middle preview uses a lookup table (LUT) fitted without the group shown.</p>
+"""
+_CHECK = """
+<p>We applied the saved lookup table (LUT) to additional camera pairs with no refit.
+Lower error means a closer match. These scores describe only the pairs shown.
+Similar scenes may appear in both the calibration and check sets.</p>
+"""
+_SCORES = """
 <p>The score grid covers only flat, unclipped areas. Each photo contributes its median
 patch error. We show the median across photos and the 95th percentile of those
 photo medians for the LUT. Median coverage is the median share of blocks kept
@@ -76,18 +83,22 @@ def _score(value):
     return float(value)
 
 
-def _heading(number, slug, stats):
+def _heading(number, slug, stats, *, frozen):
     metric = stats["metric"]
     if (not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", slug)
             or not re.fullmatch(r"[a-zA-Z0-9 Δδ∆₀*_|()-]{1,48}", metric)):
         raise ValueError("Invalid look or metric label")
-    pairs, groups, excluded = (_count(stats[k]) for k in ("pairs", "groups", "excluded"))
+    pairs, excluded = (_count(stats[k]) for k in ("pairs", "excluded"))
     coverage = _score(stats["coverage"])
     if coverage > 1:
         raise ValueError("Coverage must be a fraction")
-    scores = [("Decoded", "base"), ("Affine", "affine")]
-    if "curves" in stats:
-        scores.append(("Affine + tone curves", "curves"))
+    scores = [("Decoded", "base")]
+    groups = ""
+    if not frozen:
+        groups = f'{_count(stats["groups"])} groups · '
+        scores.append(("Affine", "affine"))
+        if "curves" in stats:
+            scores.append(("Affine + tone curves", "curves"))
     scores.extend([("LUT", "lut"), ("LUT p95", "p95")])
     cells = "".join(f"<div><dt>{label}</dt><dd>{_score(stats[key]):.2f}</dd></div>"
                     for label, key in scores)
@@ -97,10 +108,10 @@ def _heading(number, slug, stats):
             extra.append(f"{label} {_score(stats[key]):.2f}")
     line = ""
     if extra:
-        line = ("<p>Pixelwise LUT averaged over every aligned 8 × 8 block, including edges "
+        line = ("<p>All-block stress check · Pixelwise LUT averaged over every aligned 8 × 8 block, including edges "
                 "and clipping · median across photos · " + " · ".join(extra) + "</p>")
     return (f'<section id="look-{number}"><h2>{escape(slug)}</h2><p>{escape(metric)} · {pairs} pairs · '
-            f"{groups} groups · {excluded} excluded · {coverage:.1%} median coverage</p>"
+            f"{groups}{excluded} excluded · {coverage:.1%} median coverage</p>"
             f"<dl>{cells}</dl>{line}\n")
 
 
@@ -164,17 +175,29 @@ def write_sheet(dest: Path, looks: list[str],
 def write_report(dest: Path, summary: dict,
                  examples: list[tuple[str, int, np.ndarray, np.ndarray, np.ndarray]]):
     """Create a new, owner-only HTML file. Never serialize the full inventory."""
+    _comparisons(dest, summary, examples, frozen=False)
+
+
+def write_check(dest: Path, summary: dict, examples: list):
+    """Compare a fixed profile to camera renders without disclosing capture IDs."""
+    _comparisons(dest, summary, examples, frozen=True)
+
+
+def _comparisons(dest, summary, examples, *, frozen):
     looks = summary["looks"]
     by_look = {slug: [] for slug in looks}
     for slug, group, source, prediction, camera in examples:
         if slug not in looks or source.shape != prediction.shape or source.shape != camera.shape:
             raise ValueError("Expected a known look and three aligned previews")
-        by_look[slug].append((_count(group), (source, prediction, camera)))
+        by_look[slug].append((None if frozen else _count(group), (source, prediction, camera)))
     synthetic = summary.get("synthetic") is True
     notice = "SYNTHETIC · GENERATED SAMPLES ONLY" if synthetic else "PRIVATE · CONTAINS PHOTOS"
-    labels = (("Synthetic input", "Held-out prediction", "Synthetic reference") if synthetic
-              else ("Decoded input", "Held-out prediction", "Camera reference"))
-    with _document(dest, "Offline approximation", notice) as out:
+    labels = ("Synthetic input" if synthetic else "Decoded input",
+              "Frozen LUT prediction" if frozen else "Held-out prediction",
+              "Synthetic reference" if synthetic else "Camera reference")
+    title = "Frozen LUT check" if frozen else "Offline approximation"
+    with _document(dest, title, notice) as out:
+        out.write(_CHECK if frozen else _COMPARISON)
         out.write(_SCORES)
         if not looks:
             out.write("<p>No looks qualified for comparison.</p>")
@@ -184,10 +207,11 @@ def write_report(dest: Path, summary: dict,
                 out.write(f'<a href="#look-{number}">{escape(slug)}</a>')
             out.write('</nav>\n')
         for number, (slug, stats) in enumerate(looks.items(), 1):
-            out.write(_heading(number, slug, stats))
+            out.write(_heading(number, slug, stats, frozen=frozen))
             total = len(by_look[slug])
             for index, (group, images) in enumerate(by_look[slug], 1):
-                out.write(f'<div class="row"><h3>Group {group} · {index} of {total}</h3>'
+                prefix = "Pair " if frozen else f"Group {group} · "
+                out.write(f'<div class="row"><h3>{prefix}{index} of {total}</h3>'
                           f'<a href="#look-{number}">Scores</a><a href="#top">Back to top</a>'
                           '</div><div class="photos">\n')
                 for rgb, label in zip(images, labels):
