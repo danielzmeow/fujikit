@@ -7,6 +7,10 @@ fit an optional correction for your own recipe.
 
 This experimental Python tool lives outside the Swift package. It makes no network requests and never talks to a camera. For full-resolution development with the camera’s own processor, use [FujiKit batch RAW](../docs/BATCH-RAW.md).
 
+## Check an extended recipe
+
+`fujibench recipe ARCHIVE.json` and `fujibench render INPUT.RAF --base-of ARCHIVE.json --out preview` accept both [v1 documents](../docs/RECIPE-EXCHANGE.md) and a single [v2 archive](../docs/RECIPE-ARCHIVE.md). The report lists each extra outside the measurement. Neither command applies those settings. For file interchange alone, the [Python adapter](fujibench/archive.py) uses only the standard library and the adjacent `exchange.py`.
+
 ## Get started
 
 From a FujiKit checkout, use Python 3.12 and a fresh local working directory. The demo generates its own swatches with known mathematical transforms.

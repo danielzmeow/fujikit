@@ -108,6 +108,7 @@ enum CLI {
 
     static func run(_ args: [String]) async -> Int32 {
         do {
+            if args.first == "recipe-archive" { return RecipeArchiveCommands.run(Array(args.dropFirst())) }
             if args.contains("--lost-reply"), args.first != "shoot" {
                 throw CameraError.invalid("Use --lost-reply only with shoot --rehearse.")
             }
@@ -197,6 +198,7 @@ enum CLI {
                                      diff C1-C7 across banks, live camera vs. JSON, or two JSON files offline
           backup [file]              save C1-C7 as JSON (default backups/slots-<stamp>.json)
           mcp [--proposal-only]       run MCP over stdio, optionally expose only read-only tools
+          recipe-archive --help      preserve extended settings, check or convert a recipe offline
           recipe-check <file.json> [--model MODEL [--firmware FW]] [--json]
                                      validate every recipe and plan metadata offline (recipe-check --help)
           project <file> --to slot|rawconv|live|recipe [--strict] [--json]

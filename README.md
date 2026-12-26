@@ -16,13 +16,16 @@ Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/fi
 
 ## Build your own client
 
+**Run a three-photo editing demo in one command.** [Download StudioStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/StudioStarter.zip), unzip and run `swift run` in its folder on macOS 15+ with Swift 6. Edit a look, preview three samples locally and request simulated JPEGs over one shared connection. The [source and tests](examples/StudioStarter) work without a camera. For TypeScript, Python and Rust, [download RecipeStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/RecipeStarter.zip).
+
 | Goal | Start here |
 | --- | --- |
 | Build a camera app | [Add the Swift package](#use-fujikit-in-your-swift--ios--macos-app) · [Change and restore a simulated slot](examples/SDKStarter) |
+| Share USB between features | [Serialize slot and RAW workflows, then hand off to import](docs/SHARED-SESSION.md) |
 | Develop a folder of RAFs | [Plan and resume batches in Swift or the CLI](docs/BATCH-RAW.md) · [Single-image API](Sources/FujiKit/RawConv/FujiRawConverter.swift) |
 | Build a tethering client | [Recover a missing shutter reply](examples/TetherStarter) · [Rehearsal CLI](docs/TETHER.md) · [Read USB capabilities](Sources/FujiKit/Tether/TetherProbe.swift) |
 | Import photos over Wi-Fi | [Recover from a dropped download and skip duplicates](examples/WirelessStarter) |
-| Exchange recipes between apps | [JSON format](docs/RECIPE-EXCHANGE.md) · [Test your parser and exporter](conformance/recipe-v1) · [Detect lost settings](examples/SDKStarter/#check-what-a-recipe-would-leave-out) |
+| Exchange recipes between apps | [v1 recipes and plans](docs/RECIPE-EXCHANGE.md) · [v2 archives with extended settings](docs/RECIPE-ARCHIVE.md) · [Test a parser](conformance/recipe-archive-v2) |
 | Implement another client | [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Compare USB command traces](conformance/) |
 | Check camera support | [Firmware catalog for apps](records/usb-slots-v1.json) · [Python lookup](examples/usb_catalog/) · [Preflight a report](examples/usb_catalog/preflight.py) · [Hardware evidence](records/) · [Qualify a camera](docs/QUALIFICATION-GUIDE.md) |
 | Preview X100VI looks offline | [Compare 20 simulations](https://maam00.github.io/fujikit/looks/) · [Optional Swift library](PreviewKit/) · [Python renderer and validation](benchmarks/) |
@@ -48,7 +51,7 @@ Add `FujiKit` via Swift Package Manager.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/maam00/fujikit.git", from: "0.8.2")
+    .package(url: "https://github.com/maam00/fujikit.git", from: "0.9.0")
 ]
 ```
 

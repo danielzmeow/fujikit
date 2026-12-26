@@ -130,6 +130,19 @@ public final class ImageCaptureTransport: PTPTransport {
         emit("session closed")
     }
 
+    // Terminal teardown for SharedCameraSession. Ordinary close() intentionally keeps
+    // browsing. An import opens its own browser and must not compete for the delegate.
+    func retireBrowser() {
+        guard started else { return }
+        started = false
+        if camera?.delegate === proxy { camera?.delegate = nil }
+        browser.delegate = nil
+        browser.stop()
+        camera = nil
+        cameraName = nil
+        usbProductID = nil
+    }
+
     public func transact(_ operation: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult {
         guard let camera else { throw CameraError.disconnected("camera unplugged") }
         guard sessionOpen else { throw CameraError.disconnected("no open session") }
@@ -176,7 +189,7 @@ public final class ImageCaptureTransport: PTPTransport {
     // MARK: Delegate events (hopped to the main actor by the proxy)
 
     fileprivate func deviceAdded(_ device: ICDevice) {
-        guard camera == nil, let found = device as? ICCameraDevice else { return }
+        guard started, camera == nil, let found = device as? ICCameraDevice else { return }
         guard Int(found.usbVendorID) == PTP.fujifilmVendorID else {
             emit("ignoring non-Fujifilm camera \(found.name ?? "?") (vendor 0x\(String(found.usbVendorID, radix: 16)))")
             return

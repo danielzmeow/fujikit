@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/maam00/fujikit/blob/main/conformance/recipe-archive-v2/schema.json",
+  "title": "FujiKit Recipe Archive v2",
+  "description": "One complete recipe plus preserved fields. Apply the Recipe Exchange v1 byte, duplicate-key and numeric syntax rules before validating the parsed object.",
+  "type": "object",
+  "required": ["format", "recipe", "extras"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "fujikit.recipe-archive.v2" },
+    "recipe": {
+      "$ref": "../recipe-v1/schema.json#/$defs/recipe",
+      "type": "object",
+      "required": ["why"],
+      "properties": { "why": { "type": "string" } }
+    },
+    "extras": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "white_balance": { "enum": ["Auto White Priority", "Underwater"] },
+        "dynamic_range": { "const": "Auto" },
+        "smooth_skin": { "enum": ["Off", "Weak", "Strong"] },
+        "d_range_priority": { "enum": ["Off", "Weak", "Strong", "Auto"] },
+        "mono_wc": { "type": "integer", "minimum": -18, "maximum": 18 },
+        "mono_mg": { "type": "integer", "minimum": -18, "maximum": 18 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "extras": { "type": "object", "required": ["white_balance"] } } },
+      "then": { "properties": { "recipe": { "type": "object", "properties": { "white_balance": { "const": "Auto" } } } } }
+    },
+    {
+      "if": { "properties": { "extras": { "type": "object", "required": ["dynamic_range"] } } },
+      "then": { "properties": { "recipe": { "type": "object", "properties": { "dynamic_range": { "const": "DR100" } } } } }
+    }
+  ]
+}

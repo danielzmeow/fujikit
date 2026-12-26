@@ -1,4 +1,8 @@
-# Conformance trace for `fuji qualify-usb`
+# Test your client
+
+Choose [Recipe Exchange v1](recipe-v1) for recipes and lists, [Recipe Archive v2](recipe-archive-v2) for additional camera settings, or the trace below for USB command sequences.
+
+## Conformance trace for `fuji qualify-usb`
 
 [`qualify-usb.trace.json`](qualify-usb.trace.json) is every `GetDevicePropValue` and `SetDevicePropValue` FujiKit sends during a qualification run, in order, for twelve scenarios against a simulated camera. If you port the qualification flow to another language or transport, run your port against the same simulated camera and compare. A port that sends the same commands and reaches the same outcomes produces records we can read the same way as our own.
 

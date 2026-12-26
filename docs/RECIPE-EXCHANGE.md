@@ -7,6 +7,9 @@ caller’s format selection. The original JSON payload stays unchanged. Do not a
 version key or wrap it in an envelope. A new required field, enum spelling or unit
 requires a new schema version.
 
+Use [Recipe Archive v2](RECIPE-ARCHIVE.md) as a separate import and export option
+when a single look needs settings like Auto White Priority or D-Range Priority.
+
 ## Check a file offline
 
 ```sh

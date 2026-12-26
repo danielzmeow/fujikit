@@ -7,6 +7,7 @@ on:
       - 'benchmarks/**'
       - 'PreviewKit/**'
       - 'conformance/recipe-v1/**'
+      - 'conformance/recipe-archive-v2/**'
       - 'site/recipes/exchange.js'
       - '.github/workflows/benchmarks.yml'
   pull_request:
@@ -14,6 +15,7 @@ on:
       - 'benchmarks/**'
       - 'PreviewKit/**'
       - 'conformance/recipe-v1/**'
+      - 'conformance/recipe-archive-v2/**'
       - 'site/recipes/exchange.js'
       - '.github/workflows/benchmarks.yml'
   workflow_dispatch:
@@ -68,6 +70,8 @@ jobs:
           node-version: 22
       - name: Check the Python parser against Recipe Exchange v1
         run: node ../conformance/recipe-v1/check.mjs -- python -m fujibench.exchange
+      - name: Check the installed archive adapter
+        run: node ../conformance/recipe-archive-v2/check.mjs -- python -m fujibench.archive
       - name: Compare the installed wheel and Swift at every measured node
         run: |
           swift test --package-path ../PreviewKit

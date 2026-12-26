@@ -38,7 +38,7 @@ function difference(expected, actual, path = '$') {
   }
 }
 
-export function check(vector, [program, ...args]) {
+export function check(vector, [program, ...args], validateOutput = exchange.validate) {
   // A raw vector can contain duplicate keys or digits JS would round away.
   const input = vector.raw ?? JSON.stringify(vector.document);
   const child = spawnSync(program, args, {
@@ -56,7 +56,7 @@ export function check(vector, [program, ...args]) {
   const encoded = output.slice(first + 1);
   // Check the *serialized* bytes before comparing values. Duplicate output keys
   // and imprecise numbers disappear in a plain JSON.parse comparison.
-  try { exchange.validate(encoded); }
+  try { validateOutput(encoded); }
   catch (error) { return 'invalid export (' + error.message + ')'; }
   const mismatch = difference(vector.document ?? JSON.parse(input), JSON.parse(encoded));
   if (mismatch) return 'round trip changed ' + mismatch;

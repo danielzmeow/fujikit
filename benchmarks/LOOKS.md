@@ -24,7 +24,7 @@ the result. Use the [public reference check](EVALUATE.md) to compare on a real f
 ## Rebuild and verify
 
 Run from a full checkout on macOS or Linux. The Python source tree links to the
-Swift package's resources. The [released wheel](https://github.com/maam00/fujikit/releases/tag/bench-v0.4.0)
+Swift package's resources. The [released wheel](https://github.com/maam00/fujikit/releases/tag/bench-v0.5.0)
 includes independent files and needs no checkout. Both renderers work offline.
 Only the explicit source download below needs network access.
 

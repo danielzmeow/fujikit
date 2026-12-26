@@ -38,7 +38,16 @@ public protocol PTPTransport: AnyObject, Sendable {
     func transact(_ operation: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult
 }
 
+// Internal wrappers must preserve the physical USB upload policy before SendObjectInfo.
+protocol USBTransportWrapper: PTPTransport {
+    var wrapsPhysicalUSB: Bool { get }
+}
+
 extension PTPTransport {
+    var requiresRAFPayload: Bool {
+        self is ImageCaptureTransport || (self as? any USBTransportWrapper)?.wrapsPhysicalUSB == true
+    }
+
     /// Command with an optional data phase from the camera (GetDevicePropValue, GetObject, …).
     public func command(_ operation: UInt16, _ params: [UInt32] = [], timeout: Duration? = nil) async throws -> PTPResult {
         try await transact(operation, params: params, dataOut: nil, timeout: timeout)

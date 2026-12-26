@@ -32,6 +32,17 @@ jobs:
           make release
           make verify-plist
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build and verify both standalone starter downloads
+        run: |
+          python3 scripts/package-builders.py HEAD dist
+          scripts/verify-builders.sh dist
+
       - name: Package tarball & checksum
         run: |
           VERSION="${GITHUB_REF_NAME}"
@@ -46,6 +57,8 @@ jobs:
           scripts/verify-release-paths.sh "dist/${STAGE}/fuji"
           test "$("dist/${STAGE}/fuji" --version)" = "fuji ${VERSION#v}"
           scripts/verify-camera-examples.sh "dist/${STAGE}/fuji"
+          python3 scripts/verify-recipe-archive.py "dist/${STAGE}/fuji"
+          node conformance/recipe-archive-v2/check.mjs -- "dist/${STAGE}/fuji" recipe-archive adapter
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/${STAGE}/"
           cp -R third_party "dist/${STAGE}/"
           tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
@@ -56,14 +69,13 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
-          body: |
-            This tag publishes the FujiKit Swift package and the `fuji` CLI for Apple silicon.
-            For Darkroom, choose a [release with a DMG](https://github.com/maam00/fujikit/releases).
+          body_path: RELEASE.md
           fail_on_unmatched_files: true
           files: |
             dist/fuji-*.tar.gz
             dist/fuji-*.tar.gz.sha256
+            dist/*Starter.zip
+            dist/*Starter.zip.sha256
 
       - name: Sync Formula/fuji.rb on main
         env:

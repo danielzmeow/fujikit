@@ -101,3 +101,7 @@ public actor SharedPTPTransport: PTPTransport {
         }
     }
 }
+
+extension SharedPTPTransport: USBTransportWrapper {
+    nonisolated var wrapsPhysicalUSB: Bool { base.requiresRAFPayload }
+}

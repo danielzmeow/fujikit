@@ -399,6 +399,6 @@ const RecipeExchangeV1 = (() => {
     return text;
   }
 
-  return { validate, presets, rules, rule, build, download };
+  return { parse, validate, presets, rules, rule, build, download };
 })();
 if (typeof module !== 'undefined') module.exports = RecipeExchangeV1;

@@ -130,6 +130,7 @@ extension PreviewCatalog {
         guard bundledDigest == FrozenCorrection.digest else { throw PreviewError.invalidCorrection }
         var rgb = try render(image, using: correction.simulation).sRGB
         for i in stride(from: 0, to: rgb.count, by: 3) {
+            if i & 4095 == 0 { try Task.checkCancellation() }
             let adjusted = correction.adjusted(SIMD3(rgb[i], rgb[i + 1], rgb[i + 2]))
             rgb[i] = adjusted.x
             rgb[i + 1] = adjusted.y

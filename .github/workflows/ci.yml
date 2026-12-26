@@ -22,6 +22,16 @@ jobs:
           node-version: 22
       - run: node --test Tests/RecipeSite/*.test.cjs conformance/recipe-v1/check.test.mjs conformance/examples/filmkit-studio.test.mjs
       - run: node conformance/recipe-v1/check.mjs --reference
+      - name: Run the portable recipe archive adapters
+        run: |
+          node --test conformance/recipe-archive-v2/check.test.mjs
+          node conformance/recipe-archive-v2/example.mts
+          node conformance/recipe-archive-v2/check.mjs --reference
+          (cd benchmarks && node ../conformance/recipe-archive-v2/check.mjs -- python3 -B -m fujibench.archive)
+          cd conformance/recipe-archive-v2/rust
+          cargo test --locked
+          cargo build --locked
+          node ../check.mjs -- target/debug/fujikit-recipe
       - name: Test portable firmware lookup and evidence checks
         run: python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'
 
@@ -50,8 +60,14 @@ jobs:
       - name: Test capture recovery without a camera
         run: swift test --package-path examples/TetherStarter
 
+      - name: Run the standalone studio and preview session tests
+        run: |
+          swift test --package-path examples/StudioStarter
+          swift run --package-path examples/StudioStarter
+          swift test --package-path PreviewKit
+
       - name: Check the public Swift API against the released SDK
-        run: swift package diagnose-api-breaking-changes v0.7.1 --products FujiKit
+        run: swift package diagnose-api-breaking-changes v0.8.2 --products FujiKit
 
       - name: Build CLI with embedded Info.plist
         run: make build
@@ -61,6 +77,14 @@ jobs:
           otool -P .build/debug/fuji | grep -q NSBluetoothAlwaysUsageDescription
           .build/debug/fuji --help
           scripts/verify-camera-examples.sh .build/debug/fuji
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Check the Swift archive adapter
+        run: |
+          python3 scripts/verify-recipe-archive.py .build/debug/fuji
+          node conformance/recipe-archive-v2/check.mjs -- .build/debug/fuji recipe-archive adapter
 
       - name: Build FujiKit library for iOS
         run: xcodebuild -scheme FujiKit -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO

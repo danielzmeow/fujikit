@@ -36,7 +36,7 @@ def _number(token):
     _require("e" not in token.lower())
     value = Decimal(token)
     # All valid numbers are exact half steps, including integral fields.
-    _require(value.is_finite() and -9 <= value <= 10000 and Decimal(float(value)) == value)
+    _require(value.is_finite() and -18 <= value <= 10000 and Decimal(float(value)) == value)
     return int(value) if int(value) == value else float(value)
 
 
@@ -60,12 +60,16 @@ def _object(obj, fields):
             _require(type(value) in (int, float, str) and value in rule)
 
 
+def _load(data: bytes):
+    _require(len(data) <= LIMIT)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
+                      parse_int=_number, parse_float=_number, parse_constant=_number)
+
+
 def parse(data: bytes):
     """Accept a whole document or fail. Never silently drop an incompatible later look."""
-    _require(len(data) <= LIMIT)
     try:
-        value = json.loads(data.decode("utf-8"), object_pairs_hook=_unique,
-                           parse_int=_number, parse_float=_number, parse_constant=_number)
+        value = _load(data)
         day = False
         if type(value) is list:
             kind, looks = "list", value
@@ -94,12 +98,20 @@ def parse(data: bytes):
 def plan(path: Path):
     """Report deviations from the measurement condition without disclosing user text."""
     with path.open("rb") as stream:
-        kind, _, looks = parse(stream.read(LIMIT + 1))
+        data = stream.read(LIMIT + 1)
+    extras = {}
+    try:
+        kind, _, looks = parse(data)
+    except ValueError:
+        from . import archive
+        doc = archive.decode(data)
+        kind, looks, extras = "archive", [doc["recipe"]], doc["extras"]
     rows = []
     for index, look in enumerate(looks, 1):
         changes = [key for key, neutral in NEUTRAL.items() if look[key] != neutral]
         if look["white_balance"] == "Kelvin":
             changes.append("kelvin")
+        changes.extend("extras." + key for key in sorted(extras))
         rows.append(dict(position=index, simulation=FILMS[look["film_sim"]],
                          settingsOutsideMeasurement=changes))
     return dict(format="fujibench.recipe-plan.v1", kind=kind, scope="base-simulations-only", looks=rows)

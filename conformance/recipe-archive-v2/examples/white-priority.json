@@ -1,0 +1,30 @@
+{
+  "format": "fujikit.recipe-archive.v2",
+  "recipe": {
+    "name": "Window Light",
+    "film_sim": "Classic Chrome",
+    "grain": "Weak Small",
+    "color_chrome": "Weak",
+    "color_chrome_fx_blue": "Off",
+    "white_balance": "Auto",
+    "kelvin": 0,
+    "wb_shift_r": 1,
+    "wb_shift_b": -2,
+    "dynamic_range": "DR100",
+    "highlight": -0.5,
+    "shadow": 1,
+    "color": 0,
+    "sharpness": -1,
+    "noise_reduction": -2,
+    "clarity": 0,
+    "why": "Keep white priority when sharing the look."
+  },
+  "extras": {
+    "white_balance": "Auto White Priority",
+    "dynamic_range": "Auto",
+    "smooth_skin": "Off",
+    "d_range_priority": "Weak",
+    "mono_wc": -4,
+    "mono_mg": 0
+  }
+}

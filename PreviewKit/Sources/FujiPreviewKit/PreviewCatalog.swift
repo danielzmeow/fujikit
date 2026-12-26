@@ -96,6 +96,7 @@ public struct PreviewCatalog: Sendable {
         let pixels = image.linearRGB
         var output = [Float](repeating: 0, count: pixels.count)
         for i in stride(from: 0, to: pixels.count, by: 3) {
+            if i & 4095 == 0 { try Task.checkCancellation() }
             let (r, red) = bracket(pixels[i])
             let (g, green) = bracket(pixels[i + 1])
             let (b, blue) = bracket(pixels[i + 2])

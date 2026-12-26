@@ -138,7 +138,7 @@ public enum RecipeExchange {
     }
 
     /// Count members at every depth while checking semantic round-trip equality.
-    private static func compare(_ input: Any, _ output: Any, at path: String) throws -> Int {
+    static func compare(_ input: Any, _ output: Any, at path: String) throws -> Int {
         if let a = input as? Object, let b = output as? Object {
             let other = Set(a.keys).symmetricDifference(b.keys)
             if let key = other.sorted().first {
@@ -164,7 +164,7 @@ public enum RecipeExchange {
     /// Foundation can collapse duplicate keys (including escaped spellings) before decoding.
     /// Each unquoted colon in well-formed JSON must survive as exactly one object member.
     /// Also reject trailing commas that some Foundation versions accept.
-    private static func checkSyntax(_ data: Data) throws -> Int {
+    static func checkSyntax(_ data: Data, maximumDepth: Int = 4) throws -> Int {
         guard data.count <= maximumBytes, !data.contains(0), String(data: data, encoding: .utf8) != nil,
               !data.starts(with: [0xef, 0xbb, 0xbf]) else {
             throw CameraError.invalid("Expected UTF-8 JSON without BOM, at most 1 MiB.")
@@ -204,7 +204,7 @@ public enum RecipeExchange {
             case 58: members += 1
             case 91, 123:
                 depth += 1
-                guard depth <= 4 else { throw CameraError.invalid("Recipe document nesting exceeds v1.") }
+                guard depth <= maximumDepth else { throw CameraError.invalid("Recipe document nesting exceeds v1.") }
             case 93, 125:
                 guard !comma else { throw CameraError.invalid("Trailing comma in recipe document.") }
                 depth -= 1

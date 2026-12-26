@@ -1,28 +1,17 @@
-## FujiKit 0.8.2 · Recover a simulated capture after a lost shutter reply
+## FujiKit 0.9.0 · Shared USB, extended recipes and an offline editing demo
 
-[Swift SDK](https://github.com/maam00/fujikit/tree/v0.8.2) · [Upgrade guide](https://github.com/maam00/fujikit/blob/v0.8.2/docs/UPGRADING.md) · [Projects using FujiKit](https://github.com/maam00/fujikit/blob/v0.8.2/docs/ECOSYSTEM.md)
+[Download StudioStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/StudioStarter.zip), unzip it and run `swift run` inside the folder on macOS 15+ with Swift 6. You get the Swift source, local preview tables, a simulated USB camera and five integration tests. No photo library, camera or network connection is required to run it.
 
-This release ships the Swift package and an ad hoc signed Apple silicon CLI for macOS 15+. Darkroom is a separate optional app. Its [latest Mac preview is 0.7.1](https://github.com/maam00/fujikit/releases/tag/v0.7.1).
+- **[Share one camera](https://github.com/maam00/fujikit/blob/v0.9.0/docs/SHARED-SESSION.md)** across slot editing and RAW conversion. Workflows run in order. Hand off to an unopened card reader after closing USB. Switching camera modes is still manual.
+- **[Preserve extended recipes](https://github.com/maam00/fujikit/blob/v0.9.0/docs/RECIPE-ARCHIVE.md)** from a slot backup or supported photo. Keep Auto White Priority, Underwater, DR Auto, Smooth Skin, D-Range Priority and both monochrome tints. The CLI explains which fields a v1 export would drop and refuses by default.
+- **[Preview edits](https://github.com/maam00/fujikit/tree/v0.9.0/examples/StudioStarter)** locally, discard stale results and explicitly request a separate render. The optional preview code stays outside the Swift SDK. The example uses synthetic images and simulated JPEGs. Offline estimates cover the base simulation only.
+- **[Test your own importer](https://github.com/maam00/fujikit/releases/download/v0.9.0/RecipeStarter.zip)** with TypeScript, Python and Rust examples. The same 54 cases run against the Swift CLI.
 
-An app can now check for the original RAF and JPEG after an interrupted simulated capture. `FujiTether.recover` reuses the original file list, permits only reads and refuses ambiguous pairs. The [Swift starter](https://github.com/maam00/fujikit/tree/v0.8.2/examples/TetherStarter) demonstrates preview cancellation, a disconnect and transfer recovery. All examples use a simulator. Physical shutter control stays disabled.
+### Install the CLI
 
-The [offline qualification checker](https://github.com/maam00/fujikit/blob/v0.8.2/examples/usb_catalog/preflight.py) explains missing coverage and restart or restore failures in a local report. It never authorizes writes.
-
-### Try the CLI without a camera
-
-```sh
+~~~sh
 brew install maam00/tap/fuji
-fuji develop --rehearse --out ./sample-batch --json
-fuji develop --rehearse --out ./sample-batch --json
-fuji shoot --rehearse --lost-reply --dest ./frames --json
-```
+fuji recipe-archive --help
+~~~
 
-If you already installed the CLI through Homebrew, use `brew upgrade maam00/tap/fuji`.
-
-- **[Batch RAW development](https://github.com/maam00/fujikit/blob/v0.8.2/docs/BATCH-RAW.md)** pairs RAFs and recipes, checks existing JPEGs and resumes unfinished work. The default for your files is an offline plan. Only `--camera` opts into a physical batch. The new batch path still needs a real-camera run.
-- **[Tethered capture rehearsal](https://github.com/maam00/fujikit/blob/v0.8.2/docs/TETHER.md)** exercises focus, release and file-transfer failures with a simulated camera. `fuji shoot --inspect --json` separately reads USB capabilities. Physical shutter release is disabled.
-- **RAW session checks** require an identified camera and confirmed RAW mode before upload. A busy read can retry. A write, trigger or deletion is never replayed.
-- **[Portable firmware checks](https://github.com/maam00/fujikit/tree/v0.8.2/examples/usb_catalog)** distinguish verified USB slot records from community reports. No model or firmware gained write access.
-- **[Wireless starter](https://github.com/maam00/fujikit/tree/v0.8.2/examples/WirelessStarter)** and **[recipe conformance tools](https://github.com/maam00/fujikit/tree/v0.8.2/conformance/recipe-v1)** let app developers test recovery and file exchange offline.
-
-Thanks to [kostanye](https://github.com/kostanye/fujikit) for the original [batch](https://github.com/kostanye/fujikit/pull/4), [tether](https://github.com/kostanye/fujikit/pull/2) and [resume and USB mode](https://github.com/kostanye/fujikit/pull/6) work. The fork’s GFX100S test is documented as community evidence. Rehearsals generate placeholders and cannot establish camera color or hardware compatibility.
+For an existing installation, use `brew upgrade maam00/tap/fuji`. The ad hoc signed CLI is for Apple silicon Macs. [Upgrade notes](https://github.com/maam00/fujikit/blob/v0.9.0/docs/UPGRADING.md) cover existing Swift clients. The SDK retains its original dependencies and v1 formats. No new body or firmware gained write permissions. Shared USB, real camera refinement and card-reader handoff need physical validation. Darkroom remains a separate download.

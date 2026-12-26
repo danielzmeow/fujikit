@@ -366,7 +366,7 @@ public actor FujiRawConverter {
         defer { busy = false }
         guard confirmedRawMode else { throw CameraError.needsUSBMode("Connect in USB RAW CONV./BACKUP RESTORE before uploading a RAF.") }
         guard let model = RAFHeader.model(data), !model.isEmpty else { throw RawConvError.notRAF("no FUJIFILMCCD-RAW header") }
-        if transport is ImageCaptureTransport, !RAFHeader.hasPayload(data) {
+        if transport.requiresRAFPayload, !RAFHeader.hasPayload(data) {
             throw RawConvError.notRAF("Synthetic, empty or oversized RAF. Nothing was uploaded.")
         }
         let cam = deviceInfo.model

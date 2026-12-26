@@ -1,5 +1,14 @@
 # Upgrading an existing FujiKit client
 
+## From 0.8.2 to 0.9.0
+
+Existing Swift clients can keep using `CameraLink`, `FujiRawConverter` and Recipe Exchange v1. The public Swift API check against 0.8.2 passed. No change to the root package manifest, firmware allowlist or tether release policy is required.
+
+- **Slot and RAW tabs** can share one [SharedCameraSession](SHARED-SESSION.md). Pass a fresh transport to the session. Move the entire operation inside its closure, including profile reads, upload, render and cleanup. Replace a closed session explicitly. Existing `SharedPTPTransport` clients now retain the physical USB synthetic RAF guard.
+- **Recipe libraries** can add a separate [archive importer](RECIPE-ARCHIVE.md). Retain the full archive and use the effective white balance and dynamic range for display. Keep lists, plans and old consumers on v1. Show the user every downgrade loss. Preserve the original backup for exact restoration.
+- **Editors** can optionally link [FujiPreviewKit](../PreviewKit/). Start with the [three-sample editor](../examples/StudioStarter/), which keeps a request ID, recipe and original RAF together. Real refinement must be an explicit operation with a compatible camera.
+- **Other languages** can [check an adapter](../conformance/recipe-archive-v2/) with the same files and diagnostics as the Swift CLI.
+
 ## From 0.7.1 to 0.8.0
 
 The public Swift API check against 0.7.1 passed. Review these behavioral changes in apps that provide a custom transport.
