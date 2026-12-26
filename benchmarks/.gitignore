@@ -1,0 +1,10 @@
+# Keep photos, manifests, reports, profiles, caches and builds private by default.
+*
+!/.gitignore
+!/*.md
+!/pyproject.toml
+!/requirements.txt
+!/fujibench/
+!/fujibench/*.py
+!/tests/
+!/tests/*.py
