@@ -166,13 +166,29 @@ struct TetherTests {
         let destination = root.appendingPathComponent("results")
         let base = ["shoot", "--dest", destination.path]
         for flags in [[], ["--json"], ["--rehearse", "--iso", "400"], ["--rehearse", "--rehearse"],
-                      ["--rehearse", "--dest", "elsewhere"], ["--rehearse", "--live"]] {
+                      ["--rehearse", "--dest", "elsewhere"], ["--rehearse", "--live"],
+                      ["--lost-reply"], ["--lost-reply", "--json"],
+                      ["--lost-reply", "--rehearse", "--lost-reply"],
+                      ["--rehearse", "--lost-reply", "--live"],
+                      ["--rehearse", "--lost-reply", "--inspect"]] {
             await #expect(throws: CameraError.self) { try await ShootCLI.run(base + flags) }
         }
         #expect(!FileManager.default.fileExists(atPath: destination.path))
         try await ShootCLI.run(base + ["--rehearse", "--json"])
         let names = try FileManager.default.contentsOfDirectory(atPath: destination.path)
         #expect(names.count == 1)
+    }
+
+    @Test("CLI checks for the lost-reply pair in the same rehearsal")
+    func lostReplyCLI() async throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await ShootCLI.run(["shoot", "--lost-reply", "--dest", root.path, "--rehearse"])
+        let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        try #require(folders.count == 1)
+        #expect(folders[0].lastPathComponent.hasPrefix("REHEARSAL-"))
+        let files = try FileManager.default.contentsOfDirectory(atPath: folders[0].path)
+        #expect(files.sorted() == ["REHEARSAL.JPG", "REHEARSAL.RAF"])
     }
     #endif
 }

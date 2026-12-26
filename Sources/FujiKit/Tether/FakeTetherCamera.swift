@@ -17,6 +17,11 @@ public actor FakeTetherCamera {
     public private(set) var priority = LivePriority.camera
     public private(set) var closed = false
 
+    /// A failed rehearsal left a release to check. The files may still be absent or invalid.
+    public var canRecover: Bool { pending != nil && !recovering }
+
+    private var pending: Set<UInt32>?
+    private var recovering = false
     static let model = "GFX100S"
     static let previous: UInt32 = 0x42
     static let liveView: UInt32 = 0x8000_0001
@@ -51,9 +56,36 @@ public actor FakeTetherCamera {
 
     func close() { closed = true }
 
+    // Offer only after the original owner has finished cleanup and failed to publish.
+    // A busy reply and a lost reply are both uncertain. Do not consult framesShot.
+    func offerRecovery(after before: Set<UInt32>) {
+        guard closed, !halfPressed, priority == .camera,
+              releases.contains(LiveRelease.fullPressReleaseHalf) else { return }
+        pending = before
+    }
+
+    func beginRecovery() throws -> Set<UInt32> {
+        guard !recovering else { throw TetherRecoveryError.inProgress }
+        guard let pending else { throw TetherRecoveryError.notPending }
+        recovering = true
+        return pending
+    }
+
+    func endRecovery(published: Bool) {
+        if published { pending = nil }
+        recovering = false
+    }
+
     // Deliberately concrete. No USB transport, forwarding hook or capability to send to a device.
     func command(_ op: UInt16, _ params: [UInt32] = [], sending data: Data? = nil) -> PTPResult {
-        guard opened, !closed else { return PTPResult(code: PTP.Response.sessionNotOpen) }
+        if closed {
+            // The original control session stays closed. Recovery can only list and read.
+            guard recovering, data == nil,
+                  [PTP.Op.getObjectHandles, PTP.Op.getObjectInfo, PTP.Op.getObject].contains(op)
+            else { return PTPResult(code: PTP.Response.sessionNotOpen) }
+        } else if !opened {
+            return PTPResult(code: PTP.Response.sessionNotOpen)
+        }
         operations.append(op)
         let first = params.first ?? 0
         let code = UInt16(truncatingIfNeeded: first)
@@ -118,7 +150,8 @@ public actor FakeTetherCamera {
             return ok()
         case PTP.Op.getObjectHandles:
             if scenario == .invalidBaseline { return ok(PTPPack.u32(2)) }
-            if framesShot > 0 {
+            // A lost reply already placed both files in the object list.
+            if framesShot > 0, scenario != .releaseReplyLost {
                 filePolls += 1
                 if filePolls == 1 { return PTPResult(code: PTP.Response.deviceBusy) }
                 if filePolls == 2 {
@@ -139,7 +172,7 @@ public actor FakeTetherCamera {
                 return ok(PTPObjectInfo.encode(layout: .standard, size: bytes.count, filename: name, captureDate: nil))
             }
             downloads.append(first)
-            if scenario == .truncatedDownload, first == 0x1001 { return ok(bytes.dropLast(5)) }
+            if scenario == .truncatedDownload, first == 0x1001, !recovering { return ok(bytes.dropLast(5)) }
             return ok(bytes)
         default: return refused
         }

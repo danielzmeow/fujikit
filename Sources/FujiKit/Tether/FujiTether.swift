@@ -22,6 +22,17 @@ public enum TetherError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+public enum TetherRecoveryError: Error, LocalizedError, Equatable, Sendable {
+    case notPending, inProgress
+
+    public var errorDescription: String? {
+        switch self {
+        case .notPending: "This simulated camera has no failed release or transfer to recover."
+        case .inProgress: "Another caller is already checking this simulated frame."
+        }
+    }
+}
+
 /// An offline, one-frame tethering exercise. Physical capture is intentionally unavailable.
 public enum FujiTether {
     public enum Stage: String, Sendable {
@@ -48,31 +59,57 @@ public enum FujiTether {
         try Task.checkCancellation()
         guard folder.isFileURL else { throw CameraError.invalid("Choose a local folder for rehearsal files.") }
         try await camera.open()
-        let session = TetherSession(camera: camera, progress: progress)
-        let pair: TetherSession.Pair
+        var session = TetherSession(camera: camera, progress: progress)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            pair = try await session.capture()
-        } catch {
+            let pair = try await session.capture()
             try await session.close()
+            progress(.saving)
+            return try pair.save(into: folder)
+        } catch {
+            if await !camera.closed { try await session.close() }
+            if let before = session.beforeRelease { await camera.offerRecovery(after: before) }
             throw error
         }
-        try await session.close()
-        progress(.saving)
-        return try pair.save(into: folder)
+    }
+
+    /// Retrieve a pending simulated pair using its original pre-release object list.
+    /// This never requests control or presses the shutter. Keep the same fake alive.
+    /// A failed or cancelled retry leaves the check available for another attempt.
+    public static func recover(
+        into folder: URL,
+        using camera: FakeTetherCamera,
+        progress: @escaping @Sendable (Stage) -> Void = { _ in }
+    ) async throws -> Frame {
+        try Task.checkCancellation()
+        guard folder.isFileURL else { throw CameraError.invalid("Choose a local folder for rehearsal files.") }
+        let before = try await camera.beginRecovery()
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let session = TetherSession(camera: camera, progress: progress)
+            let pair = try await session.retrieve(after: before)
+            progress(.saving)
+            let frame = try pair.save(into: folder)
+            await camera.endRecovery(published: true)
+            return frame
+        } catch {
+            await camera.endRecovery(published: false)
+            throw error
+        }
     }
 }
 
 private struct TetherSession {
     let camera: FakeTetherCamera
     let progress: @Sendable (FujiTether.Stage) -> Void
+    private(set) var beforeRelease: Set<UInt32>?
 
     private func stage(_ stage: FujiTether.Stage) throws {
         progress(stage)
         try Task.checkCancellation()
     }
 
-    func capture() async throws -> Pair {
+    mutating func capture() async throws -> Pair {
         try stage(.inspecting)
         let info = try PTPDeviceInfo(parsing: await checked(PTP.Op.getDeviceInfo))
         guard info.operations.contains(FakeTetherCamera.initiateCapture),
@@ -93,7 +130,12 @@ private struct TetherSession {
         // An unexpected file while focusing must not be attributed to this release.
         guard try await handles() == before else { throw TetherError.invalidHandles }
         try stage(.releasing)
+        beforeRelease = before
         try await press(LiveRelease.fullPressReleaseHalf)
+        return try await retrieve(after: before)
+    }
+
+    func retrieve(after before: Set<UInt32>) async throws -> Pair {
         try stage(.waitingForFiles)
         let added = try await waitForPair(after: before)
 

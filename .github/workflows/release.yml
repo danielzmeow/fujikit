@@ -24,6 +24,9 @@ jobs:
       - name: Test offline import recovery
         run: swift test --package-path examples/WirelessStarter
 
+      - name: Test capture recovery without a camera
+        run: swift test --package-path examples/TetherStarter
+
       - name: Build release binary (with embedded Info.plist)
         run: |
           make release

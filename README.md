@@ -20,11 +20,11 @@ Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/fi
 | --- | --- |
 | Build a camera app | [Add the Swift package](#use-fujikit-in-your-swift--ios--macos-app) · [Change and restore a simulated slot](examples/SDKStarter) |
 | Develop a folder of RAFs | [Plan and resume batches in Swift or the CLI](docs/BATCH-RAW.md) · [Single-image API](Sources/FujiKit/RawConv/FujiRawConverter.swift) |
-| Build a tethering client | [Simulate focus, shutter and transfer failures](docs/TETHER.md) · [Read USB capabilities](Sources/FujiKit/Tether/TetherProbe.swift) |
+| Build a tethering client | [Recover a missing shutter reply](examples/TetherStarter) · [Rehearsal CLI](docs/TETHER.md) · [Read USB capabilities](Sources/FujiKit/Tether/TetherProbe.swift) |
 | Import photos over Wi-Fi | [Recover from a dropped download and skip duplicates](examples/WirelessStarter) |
 | Exchange recipes between apps | [JSON format](docs/RECIPE-EXCHANGE.md) · [Test your parser and exporter](conformance/recipe-v1) · [Detect lost settings](examples/SDKStarter/#check-what-a-recipe-would-leave-out) |
 | Implement another client | [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Compare USB command traces](conformance/) |
-| Check camera support | [Firmware catalog for apps](records/usb-slots-v1.json) · [Python lookup](examples/usb_catalog/) · [Hardware evidence](records/) · [Qualify a camera](docs/QUALIFICATION-GUIDE.md) |
+| Check camera support | [Firmware catalog for apps](records/usb-slots-v1.json) · [Python lookup](examples/usb_catalog/) · [Preflight a report](examples/usb_catalog/preflight.py) · [Hardware evidence](records/) · [Qualify a camera](docs/QUALIFICATION-GUIDE.md) |
 | Measure offline color previews | [Compare a fitted look with held-out X100VI renders](benchmarks/) · [Scoring method](benchmarks/METHOD.md) · Optional Python tool |
 | Back up a camera from a Mac | [Install the CLI](#quickstart-macos-cli) · [Check model and firmware](#camera-compatibility--adding-your-body) |
 
@@ -48,7 +48,7 @@ Add `FujiKit` via Swift Package Manager.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/maam00/fujikit.git", from: "0.8.1")
+    .package(url: "https://github.com/maam00/fujikit.git", from: "0.8.2")
 ]
 ```
 

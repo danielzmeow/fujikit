@@ -32,6 +32,31 @@ The first two commands return `verified_record` and the model limits. The X100V,
 
 Use `--records PATH` to inspect a different reviewed copy of this directory. The example checks consistency, assumes a trusted source and never communicates with a camera. Run its offline tests with `python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'`.
 
+### Check a USB qualification report before sharing
+
+Use the [offline preflight](../examples/usb_catalog/preflight.py) on a final `record.json`. It reads that file and the trusted local records only. Never supply a backup. Try these examples from the repository root with Python 3.9 or newer.
+
+```sh
+python3 -B examples/usb_catalog/preflight.py records/verified/X100VI-1.32.json
+python3 -B examples/usb_catalog/preflight.py records/community/X-T5-4.32.json
+python3 -B examples/usb_catalog/preflight.py records/community/GFX100S-2.13.json
+python3 -B examples/usb_catalog/preflight.py /path/to/record.json
+```
+
+The checker looks for a native macOS run, owner supervision, a backup before writing, a matching profile and target, all four checks including restart, and a full value sweep. It checks individual values even if the report says `qualified`. The current reference sweeps have 40 settings, 38 on X-T4 and 36 on X100V. Review failed values and unexpected skips in the original report. Bodies with an unconfirmed slot count need manual review.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | `complete_for_review` means the expected evidence fields are present. A maintainer still needs to review the run. |
+| 1 | `needs_review` identifies gaps, unsupported models or reports from other implementations. |
+| 2 | Invalid or unreadable input. Pass a regular v1 record file up to 256 KiB. |
+
+`archive_match` separately indicates an exact match to an archived JSON object. For example, the verified X100VI 1.10 record lists 39 passes and a skipped Kelvin test. The checker surfaces this gap without changing the catalog. A community report or a `verified_before_run` flag cannot grant support.
+
+The [X-T5 4.32 native report in #31](https://github.com/maam00/fujikit/issues/31) passed all 40 sweep values on 0.2.6, failed the C7 restore comparison at `0xD195` and did not run restart persistence. The Grain Off comparison changed in 0.2.7. A fresh supervised native record must still demonstrate restore and restart. **GFX100S 2.13 remains blocked for native qualification**, including after the fork's C6 pass. See the [separate next steps for each model](../docs/COMPATIBILITY.md#next-checks-for-community-reports).
+
+The tool does not print submitted text, filenames or hashes. It cannot authenticate a report, prove a power cycle, authorize writes or certify that free-text fields are private. Read the original record yourself before sharing it.
+
 ### Regenerate the catalog
 
 After reviewing a new hardware record and its SDK changes, regenerate and check the index from the repository root.

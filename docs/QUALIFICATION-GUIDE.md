@@ -59,6 +59,8 @@ Use the same camera, firmware and unmodified backup. A session can be resumed on
 
 ## Review the result
 
+Check a final report offline with `python3 -B examples/usb_catalog/preflight.py /path/to/record.json` from a checkout. The [report checker](../records/README.md) compares settings coverage and flags missing evidence. Its output cannot authorize writes.
+
 After a successful restore, inspect **only `record.json`** for private information and coverage gaps. The four required checks are write, readback, restore and restart persistence. The record also lists individual settings that failed or were skipped. You can attach the reviewed record to an [Add Camera issue](https://github.com/maam00/fujikit/issues/new?template=add_camera.yml). Nothing is uploaded automatically.
 
 Keep the session folder, logs, pending and failed records private. **Never post `backup.json`**. It contains your serial number and slot contents.

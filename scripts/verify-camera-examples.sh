@@ -44,20 +44,40 @@ try:
     with tempfile.TemporaryDirectory(prefix="fuji-rehearsal-") as tmp:
         root = Path(tmp).resolve()
         step = "rejected arguments"
+        run("develop", "--out", "rejected", "--lost-reply", status=1)
         run("shoot", "--dest", "rejected", "--rehearse", status=1)
         run("shoot", "--dest", "rejected", "--iso", "400", status=1)
+        run("shoot", "--dest", "rejected", "--lost-reply", "--lost-reply", status=1)
+        run("shoot", "--dest", "rejected", "--lost-reply", "--inspect", status=1)
         run("develop", "--out", "rejected", "--dry-run", status=1)
         run("develop", "--out", "rejected", "--render-timeout", "0", status=1)
         assert not any(root.iterdir())
 
         step = "shoot receipt and pair"
         receipt = json.loads(run("shoot", "--dest", "capture output", "--json"))
+        assert set(receipt) == {"rehearsal", "frames", "existingObjects", "files"}
         assert receipt["rehearsal"] is True and receipt["frames"] == 1
         paths = [Path(f["path"]) for f in receipt["files"]]
         assert sorted(p.name for p in paths) == ["REHEARSAL.JPG", "REHEARSAL.RAF"]
         assert paths[0].parent == paths[1].parent
         for path, item in zip(paths, receipt["files"]):
             assert path.resolve().parent.parent == root / "capture output"
+            check_file(path, item["bytes"])
+
+        step = "lost shutter reply and single-frame recovery"
+        retry = json.loads(run("shoot", "--lost-reply", "--dest", "recovered", "--json"))
+        assert retry["rehearsal"] is True and retry["frames"] == 1 and retry["existingObjects"] == 1
+        assert retry["recovery"] == {
+            "reason": "releaseUnconfirmed", "fullPresses": 1,
+            "additionalPresses": 0, "recoveredFiles": 2,
+        }
+        (folder,) = (root / "recovered").iterdir()
+        assert folder.is_dir() and not folder.is_symlink() and folder.name.startswith("REHEARSAL-")
+        assert sorted(p.name for p in folder.iterdir()) == ["REHEARSAL.JPG", "REHEARSAL.RAF"]
+        assert sorted(Path(f["path"]).name for f in retry["files"]) == sorted(p.name for p in paths)
+        for item in retry["files"]:
+            path = Path(item["path"])
+            assert path.resolve().parent == folder
             check_file(path, item["bytes"])
 
         step = "develop receipt and checksums"
@@ -91,5 +111,5 @@ try:
 except Exception as error:
     sys.exit(f"Camera example check failed during {step} ({type(error).__name__}).")
 
-print("Offline camera examples passed: argument checks, paired capture, batch checksums, resume and overwrite refusal.")
+print("Offline camera examples passed: argument checks, paired capture, lost reply recovery, batch checksums, resume and overwrite refusal.")
 PY

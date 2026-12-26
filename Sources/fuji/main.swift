@@ -108,6 +108,9 @@ enum CLI {
 
     static func run(_ args: [String]) async -> Int32 {
         do {
+            if args.contains("--lost-reply"), args.first != "shoot" {
+                throw CameraError.invalid("Use --lost-reply only with shoot --rehearse.")
+            }
             // These parsers own their entire argument list. In particular, --recipe is repeatable
             // for develop. Never interpret a rejected option as a request for hardware.
             if let command = args.first, DevelopCLI.commands.contains(command) {
@@ -227,7 +230,7 @@ enum CLI {
                                      copy today's photos to ~/Pictures/Dial In (fuji import-usb --help; IMPORT.md)
           develop <RAFs> --recipe look.json --out dir
                                      plan a batch offline, --rehearse to simulate, --camera for USB (develop --help)
-          shoot --rehearse | --inspect
+          shoot --rehearse [--lost-reply] | --inspect
                                      simulate one tethered frame or read USB capabilities. Physical shutter disabled.
           rawconv <file.RAF> [--unchanged] [--recipe r.json | --variants v.json] [--out dir]
                                      re-render a RAF in the camera with other looks (D185 only, never C1–C7; rawconv --help)
