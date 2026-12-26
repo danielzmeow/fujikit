@@ -9,6 +9,53 @@ Existing Swift clients can keep using `CameraLink`, `FujiRawConverter` and Recip
 - **Editors** can optionally link [FujiPreviewKit](../PreviewKit/). Start with the [three-sample editor](../examples/StudioStarter/), which keeps a request ID, recipe and original RAF together. Real refinement must be an explicit operation with a compatible camera.
 - **Other languages** can [check an adapter](../conformance/recipe-archive-v2/) with the same files and diagnostics as the Swift CLI.
 
+### Client builds against 0.9.0
+
+We compiled two public releases with their FujiKit pin changed to [0.9.0](https://github.com/maam00/fujikit/commit/cc8471837c66c251f49ab4578146e8756223d8c3). No app source edits were needed. These are local compile checks with Apple Swift 6.4.4. Neither app nor its tests were run. The checks establish source compatibility for the listed targets only. They imply no adoption or endorsement.
+
+| Client snapshot | Original FujiKit pin | What compiled |
+| --- | --- | --- |
+| [Cassini 0.3.0](https://github.com/charlesbeaumont/cassini/tree/f9bd9322aaaa11f6f12e9b20e22bd51d2da7e8fd) | [0.2.4](https://github.com/charlesbeaumont/cassini/blob/v0.3.0/Package.resolved#L5-L11) | Mac app and test bundle with SwiftPM |
+| [Koma 1.0.0](https://github.com/danielzmeow/Koma/tree/932bc21ac0452ea8af92e8f7309495e28d13fc91) | [7d1ceb5](https://github.com/danielzmeow/Koma/blob/v1.0.0/Koma.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved#L5-L11) | KomaMac, Koma for generic iOS and the iOS test target with code signing disabled |
+
+### Exporting a saved look
+
+This adapter type-checked against [Cassini’s CameraRecipe](https://github.com/charlesbeaumont/cassini/blob/v0.3.0/Sources/Cassini/Model/CameraRecipe.swift#L5-L25). Put it in the client module. It exports the fields in the saved model. Keep app-specific ISO and exposure reminders with the original record. If the saved model defaulted a missing field to Off or zero, the exported value reflects that default. Prefer [direct slot projection](RECIPE-ARCHIVE.md) for a new readback.
+
+```swift
+import Foundation
+import FujiKit
+
+extension CameraRecipe {
+    func exportLook() throws -> Data {
+        let priority: RecipeArchive.Priority
+        switch extras.dRangePriority {
+        case 0: priority = .off
+        case 1: priority = .weak
+        case 2: priority = .strong
+        case 0x8000: priority = .auto
+        default: throw CameraError.invalid("Unrecognized D-Range Priority.")
+        }
+        let look = try RecipeArchive(recipe: recipe, extras: .init(
+            whiteBalance: extras.whitePriority == true ? .autoWhitePriority : nil,
+            smoothSkin: extras.smoothSkin, dRangePriority: priority,
+            monoWarmCool: extras.monoWarmCool, monoMagentaGreen: extras.monoMagentaGreen))
+        return try look.encoded()
+    }
+}
+```
+
+On import, retain the original archive alongside any model that cannot represent every setting. An archive can contain Underwater, DR Auto or missing extras. Avoid replacing those states with a v1 fallback on save.
+
+### Sharing a connection across tabs
+
+[Koma’s camera service](https://github.com/danielzmeow/Koma/blob/v1.0.0/Koma/Services/FujiKit/CameraStudioService.swift#L229-L247) is a useful example of a client that keeps both a slot link and RAW converter. If adopting the session API, move ownership one workflow at a time.
+
+1. Keep the app’s existing card-reader release callback. After it completes, create one idle session from a fresh transport. Do not wrap a client-owned open connection.
+2. Keep backup, edit and readback together inside one `withSlots` call. Store the resulting snapshot and UI state. The link expires on return.
+3. If an app [separates load and render](https://github.com/danielzmeow/Koma/blob/v1.0.0/Koma/Services/FujiKit/CameraStudioService.swift#L1004-L1049) across button presses, retain access to the original RAF locally. Once the user requests rendering, upload and render inside one `withRAW` closure. Do not assume that a previously uploaded RAF is still loaded after another tab takes a turn. See [StudioStarter](../examples/StudioStarter/Sources/StudioStarter/Studio.swift) for the simulated flow.
+4. For a durable export, save and validate the bytes in `beforeCleanup`. For import, [close and hand off](SHARED-SESSION.md) before switching the camera to card-reader mode. Keep the original ownership model if other parts of the app still require long-lived clients on that connection.
+
 ## From 0.7.1 to 0.8.0
 
 The public Swift API check against 0.7.1 passed. Review these behavioral changes in apps that provide a custom transport.
@@ -20,7 +67,7 @@ The public Swift API check against 0.7.1 passed. Review these behavioral changes
 
 ## Earlier client snapshots
 
-This guide covers changes visible between [Cassini’s 0.2.4 pin](https://github.com/charlesbeaumont/cassini/blob/v0.3.0/Package.resolved#L5-L11), [Koma’s pinned revision](https://github.com/danielzmeow/Koma/blob/75af34e0048333d6b9bdbcefb7cf7e347ca61e47/Koma.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved#L5-L11) and [FujiKit 0.7.1](https://github.com/maam00/fujikit/releases/tag/v0.7.1). We compared public source and Swift API reports. We did not build either app. The examples below concern upgrading those snapshots, with no implication of faults in the released apps.
+This guide covers changes visible between [Cassini’s 0.2.4 pin](https://github.com/charlesbeaumont/cassini/blob/v0.3.0/Package.resolved#L5-L11), [Koma’s pinned revision](https://github.com/danielzmeow/Koma/blob/75af34e0048333d6b9bdbcefb7cf7e347ca61e47/Koma.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved#L5-L11) and [FujiKit 0.7.1](https://github.com/maam00/fujikit/releases/tag/v0.7.1). That earlier comparison used public source and Swift API reports. See the separate [0.9.0 build checks](#client-builds-against-090) above. The examples below concern upgrading those snapshots, with no implication of faults in the released apps.
 
 ## Two fixture changes to make before testing
 

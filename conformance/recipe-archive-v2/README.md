@@ -36,6 +36,32 @@ def edit_shadow(data: bytes) -> bytes:
     return archive.encode(look)
 ~~~
 
+## Keep an existing Rust editor
+
+The Rust helper has its own tag. Add this entry under `[dependencies]` in Cargo.toml. It includes `replacing_recipe`, which keeps the extras, checks fallback conflicts and handles whole tones spelled as `1.0` at the byte limit. The original FujiKit 0.9.0 source ZIP has Rust 0.1.0.
+
+```toml
+fujikit-recipe = { git = "https://github.com/maam00/fujikit.git", tag = "recipe-v0.1.1" }
+serde_json = "1"
+```
+
+We ran all 54 cases through a local adapter built with the [OpenFugaku recipe reader and writer](https://github.com/openfugaku/openfugaku-tools/blob/cba84f101c3dd0c348c18b0ba57ab13a479965c6/crates/fuji-ptp/src/fujikit.rs). Only its three recipe and JSON modules were compiled. The following code assumes that reader’s `Document` is in scope. It demonstrates a no-op edit. The archive validator checks the original bytes first. An incompatible edit fails on export, leaving the original intact.
+
+```rust
+use fujikit_recipe::Archive;
+
+fn bridge(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let archive = Archive::decode(bytes)?;
+    let doc = Document::from_json(&archive.recipe().to_string())?;
+    let edited = doc.to_json()?;
+    let recipe: serde_json::Value = serde_json::from_str(&edited).map_err(|e| e.to_string())?;
+    let updated = archive.replacing_recipe(recipe)?;
+    Ok(updated.encode()?)
+}
+```
+
+Keep the archive available for display and export. A v1 editor sees fallback values for white balance and dynamic range. Show the effective settings separately and let the user resolve an incompatible edit. Only include this optional connection if your app already uses the v1 reader.
+
 ## Check your own app
 
 ~~~sh

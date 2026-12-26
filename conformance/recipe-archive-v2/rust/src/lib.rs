@@ -14,7 +14,13 @@ impl Archive {
         if bytes.len() > LIMIT {
             return Err("archive exceeds 1 MiB");
         }
-        let mut doc: Value = serde_json::from_slice(bytes).map_err(|_| "invalid JSON")?;
+        let doc: Value = serde_json::from_slice(bytes).map_err(|_| "invalid JSON")?;
+        let extras = doc["extras"].as_object().ok_or("missing extras")?;
+        check_tokens(bytes, 3 + 17 + extras.len())?;
+        Self::validated(doc)
+    }
+
+    fn validated(mut doc: Value) -> Result<Self> {
         let recipe = &doc["recipe"];
         let extras = doc["extras"].as_object().ok_or("missing extras")?;
         if doc["format"] != FORMAT || doc.as_object().map(|o| o.len()) != Some(3) {
@@ -23,7 +29,6 @@ impl Archive {
         if recipe.as_object().map(|o| o.len()) != Some(17) {
             return Err("expected one complete v1 recipe");
         }
-        check_tokens(bytes, 3 + 17 + extras.len())?;
         check_recipe(recipe)?;
         for (key, value) in extras {
             let ok = match key.as_str() {
@@ -61,7 +66,17 @@ impl Archive {
 
     pub fn pack(recipe: Value, extras: Value) -> Result<Self> {
         let data = json!({"format": FORMAT, "recipe": recipe, "extras": extras});
-        Self::decode(data.to_string().as_bytes())
+        // A v1 editor may spell an integer tone as 1.0. Check the size
+        // after normalization, just as the wire decoder does on export.
+        let archive = Self::validated(data)?;
+        archive.encode()?;
+        Ok(archive)
+    }
+
+    /// Keep extended settings when an existing v1 editor returns the edited look.
+    /// Reject an edit that conflicts with a preserved white balance or DR override.
+    pub fn replacing_recipe(&self, recipe: Value) -> Result<Self> {
+        Self::pack(recipe, self.extras().clone())
     }
 
     pub fn recipe(&self) -> &Value {
@@ -213,6 +228,28 @@ fn check_tokens(bytes: &[u8], expected: usize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v1_editor_at_byte_limit() {
+        let original =
+            Archive::decode(include_bytes!("../../examples/white-priority.json")).unwrap();
+        let mut recipe = original.recipe().clone();
+        let padding = LIMIT - original.encode().unwrap().len();
+        recipe["name"] = json!(format!(
+            "{}{}",
+            recipe["name"].as_str().unwrap(),
+            "x".repeat(padding)
+        ));
+        recipe["shadow"] = json!(1.0);
+        let edited = original.replacing_recipe(recipe.clone()).unwrap();
+        assert_eq!(edited.encode().unwrap().len(), LIMIT);
+        assert_eq!(edited.extras(), original.extras());
+        recipe["shadow"] = json!(0.5);
+        assert!(original.replacing_recipe(recipe).is_err());
+        let mut conflict = original.recipe().clone();
+        conflict["white_balance"] = json!("Daylight");
+        assert!(original.replacing_recipe(conflict).is_err());
+    }
 
     #[test]
     fn edit_and_export() {
