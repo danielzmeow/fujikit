@@ -52,3 +52,6 @@ jobs:
           fujibench --help
           python -m fujibench demo --out "$PWD/demo" --report
           test -s demo/comparisons.html
+          python -m fujibench charts --out "$PWD/charts"
+          test -s charts/manifest.json
+          test -s charts/summary.json

@@ -103,6 +103,14 @@ def _matches(source, target):
 
 def align(source, target):
     """Estimate geometry from landmarks only. Hold every fourth match out for QC."""
+    a, b, qc, _ = align_inputs(source, target)
+    return a, b, qc
+
+
+def align_inputs(source, target, alternate=None):
+    """Apply the original registration to a second decode of the same sensor frame."""
+    if alternate is not None and alternate.shape != source.shape:
+        raise ValueError("Decoder geometry mismatch")
     h, w = target.shape[:2]
     if abs(source.shape[0] / source.shape[1] * w / h - 1) > 0.022:
         raise ValueError("Orientation or aspect mismatch")
@@ -151,9 +159,13 @@ def align(source, target):
     remapped = cv.remap(source, coords, None, cv.INTER_LINEAR)
     size = (780,520) if w > h else (520,780)
     shrink = lambda a: cv.resize(a, size, interpolation=cv.INTER_AREA).clip(0, 1)
+    other = None
+    if alternate is not None:
+        resized = cv.resize(alternate, (w, h), interpolation=cv.INTER_LINEAR)
+        other = shrink(cv.remap(resized, coords, None, cv.INTER_LINEAR))
     return (shrink(remapped), shrink(target[dy:h-dy, dx:w-dx]),
             dict(matches=len(matches), validated=int(test.sum()),
-                 median_px=float(np.median(err[test])), within_two_px=inliers))
+                 median_px=float(np.median(err[test])), within_two_px=inliers), other)
 
 
 def landmarks(source):

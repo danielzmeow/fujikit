@@ -27,15 +27,43 @@ def main(argv=None):
     check.add_argument("inventory", type=Path)
     check.add_argument("--training", required=True, type=Path, help="original training inventory")
     check.add_argument("--profile", required=True, action="append", type=Path)
-    for p in (run, trial, check):
+    donor = commands.add_parser("donor", help="count candidate uncompressed X100VI RAFs offline")
+    donor.add_argument("--raw-dir", type=Path, required=True)
+    plan = commands.add_parser("charts", help="rehearse a synthetic chart layout and holdout")
+    compare = commands.add_parser("compare", help="test sRGB and camera RGB on identical folds")
+    compare.add_argument("inventory", type=Path)
+    for p in (run, trial, check, compare):
         p.add_argument("--report", action="store_true", help="include private HTML with photos")
-    for p in (find, trial, run, render, contact, check):
+    for p in (find, trial, run, render, contact, check, plan, compare, donor):
         p.add_argument("--out", type=Path, required=True,
-                       help="new directory" if p in (trial, run, check) else "new file")
+                       help="new directory" if p in (trial, run, check, plan, compare) else "new file")
     args = parser.parse_args(argv)
     if args.out.exists() or args.out.is_symlink():
         parser.error("Output already exists. Choose a new destination")
     try:
+        if args.command == "donor":
+            from .donor import inspect_folder
+            stats = inspect_folder(args.raw_dir)
+            save(args.out, stats)
+            print(f"{stats['files']} files · {stats['uncompressed']} uncompressed candidates · "
+                  f"{stats['lossless']} lossless compressed · metadata only")
+            return
+        if args.command == "charts":
+            from .rehearsal import rehearse
+            stats = rehearse(args.out)
+            print(f"Synthetic layout only · {stats['train']} training colors · "
+                  f"{stats['holdout']} held out · {stats['checked']} placements verified")
+            return
+        if args.command == "compare":
+            from .compare import compare as paired_comparison
+            summary = paired_comparison(args.inventory, args.out, args.report)
+            for slug, s in summary["looks"].items():
+                print(f"{slug} · {s['pairs']} pairs · {s['groups']} groups · "
+                      f"{s['excluded']} excluded · {s['metric']} · sRGB {s['srgb']:.3f} · "
+                      f"camera RGB {s['camera']:.3f} · camera RGB wins {s['camera_wins']}")
+            if summary["skipped"]:
+                print(f"Skipped {len(summary['skipped'])} looks with fewer than three usable groups.")
+            return
         if args.command == "discover":
             result = discover(args.raw_dir, args.jpeg_dir)
             save(args.out, result)

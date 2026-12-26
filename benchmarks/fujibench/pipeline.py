@@ -15,7 +15,7 @@ from PIL import Image
 import rawpy
 
 from . import discover, imaging
-from .metrics import errors, patches
+from .metrics import errors, masked_samples
 from .curves import fit_curves
 from .model import Profile, fit
 from .report import write_report
@@ -29,6 +29,7 @@ class Pair:
     coverage: float
     qc: dict
     images: tuple | None = None
+    alternate: np.ndarray | None = None
 
 
 def _write(path, content):
@@ -63,14 +64,19 @@ def _components(keys, landmarks):
     return {g: root(g) for g in parent}
 
 
-def _pair(group, a, b, qc, report):
-    x, y, coverage = patches(a, b)
+def _pair(group, a, b, qc, report, alternate=None):
+    x, y, mask = masked_samples(a, b)
+    coverage = float(mask.mean()) if mask.size else 0.0
     if len(x) < 32 or coverage < 0.01:
         raise ValueError("Insufficient flat, unclipped area")
-    return Pair(group, x, y, coverage, qc, (a, b) if report else None)
+    if alternate is None:
+        return Pair(group, x, y, coverage, qc, (a, b) if report else None)
+    # The alternate never participates in selecting features, patches or folds.
+    return Pair(group, x, y, coverage, qc, (a, b, alternate) if report else None,
+                _blocks(alternate)[mask.ravel()])
 
 
-def _inputs(rows, report):
+def _inputs(rows, report, second_decode=None):
     data = defaultdict(list)
     rejected = defaultdict(Counter)
     info = {}
@@ -90,11 +96,18 @@ def _inputs(rows, report):
             keys.append((row["group"], imaging.duplicate_key(raw)))
             landmarks.append(imaging.landmarks(raw))
             source = imaging.frame(raw, row["zoom"])
+            alternate = None
+            if second_decode is not None:
+                rgb = second_decode(Path(row["raw"]))
+                if (rgb.shape != raw.shape or rgb.dtype.kind != "f"
+                        or not (rgb.min() >= 0 and rgb.max() <= 1)):
+                    raise ValueError("Incompatible alternate RAW decode")
+                alternate = imaging.frame(rgb, row["zoom"])
         target = imaging.reference(Path(row["target"]))
         try:
-            a, b, qc = imaging.align(source, target)
+            a, b, qc, other = imaging.align_inputs(source, target, alternate)
             qc["zoom"] = row["zoom"]
-            data[slug].append(_pair(row["group"], a, b, qc, report))
+            data[slug].append(_pair(row["group"], a, b, qc, report, other))
         except ValueError as exc:
             rejected[slug][str(exc)] += 1
     merged = _components(keys, landmarks)

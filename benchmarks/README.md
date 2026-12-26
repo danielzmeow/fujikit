@@ -19,6 +19,20 @@ fujibench demo --out "$work/demo" --report
 
 Open `$work/demo/comparisons.html` in a browser. Each row shows the input, a prediction from a model that never saw that group, and the synthetic reference. The demo checks installation and numerical behavior. Its results say nothing about a camera.
 
+### Rehearse a chart experiment
+
+```sh
+fujibench charts --out "$work/charts"
+```
+
+Inspect the labeled PNG layouts, patch coordinates in `manifest.json` and the synthetic fit in `summary.json`. The rehearsal verifies every sample after saving, then fits a known mathematical color transform on 729 grid values. It scores the fit on 512 distinct intermediate values. Repeats and edge controls never enter the fit. [How to read the chart plan](CHARTS.md).
+
+To check a directory for possible source files for future chart work, install ExifTool and run the metadata scan below. It writes counts only. An uncompressed X100VI RAF is a candidate for further study. This command makes no compatibility determination, edits no RAFs and sends nothing to a camera. Regular photo-based calibration also works with losslessly compressed RAFs.
+
+```sh
+fujibench donor --raw-dir /path/to/rafs --out "$work/candidates.json"
+```
+
 ## Calibrate a look from your own files
 
 Install ExifTool for real photos (`brew install exiftool` on macOS). Keep the same environment active. Use a private folder outside version control and cloud sync. Substitute your input directories below. Repeat `--jpeg-dir` for additional folders. Each command needs a **new** output path.
@@ -46,6 +60,16 @@ fujibench evaluate "$work/pairs.json" --out "$work/study" --report
 Lower is closer. Compare the LUT against the affine transform **and** the affine transform with tone curves. Check how often it wins, inspect the worst photos and compare the photo median with `group_median` when some groups contain many more exposures. Color uses CIEDE2000. Monochrome scores only lightness. These numbers measure different things.
 
 Read [how we split, align and score](METHOD.md) before comparing results. A low score on flat regions leaves grain, detail, white balance changes, local contrast, clipped colors and other lighting conditions open. Use new shoots for an independent test.
+
+### Compare camera RGB and sRGB inputs
+
+```sh
+fujibench compare "$work/pairs.json" --out "$work/comparison" --report
+```
+
+This paired experiment changes LibRaw's output color space. Both lookup tables learn from the same training blocks and predict the same held-out photos. Open `comparisons.html` to see the two predictions beside the actual reference. Check the per-group results in `summary.json` as well as the photo medians. A negative paired difference favors camera RGB.
+
+The experiment writes no profiles. It leaves the existing preview decoder unchanged. Each usable pair holds three aligned images in memory plus two predictions if you request the report. Allow roughly 25 MB per pair with a report, plus RAW decoding and fitting overhead. See [the comparison design and its limitations](METHOD.md#comparing-input-color-spaces).
 
 ### Preview another shoot
 

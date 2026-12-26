@@ -61,14 +61,20 @@ def patches(source, target):
     Use the common aligned area, without padding. Call once per pair before
     fitting or predicting. No admissible blocks gives empty arrays and 0.0.
     """
+    x, y, mask = masked_samples(source, target)
+    return x, y, float(mask.mean()) if mask.size else 0.0
+
+
+def masked_samples(source, target):
+    """Also expose the common mask for a second decode on exactly the same grid."""
     source, target = _pair(source, target, 3)
     rows, cols = (size // _SIDE for size in source.shape[:2])
     if not rows or not cols:
-        return np.empty((0, 3)), np.empty((0, 3)), 0.0
+        return np.empty((0, 3)), np.empty((0, 3)), np.zeros((rows, cols), dtype=bool)
     x, sx = _measure(source, rows, cols)
     y, sy = _measure(target, rows, cols)
     keep = sx & sy
-    return x[keep], y[keep], float(keep.mean())
+    return x[keep], y[keep], keep
 
 
 def errors(pred, target, *, mono: bool = False):
