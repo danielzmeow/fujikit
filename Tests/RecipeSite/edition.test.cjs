@@ -9,6 +9,8 @@ const samples = path.resolve(__dirname, '../../Apps/Darkroom/Sample');
 const read = p => fs.readFileSync(path.join(base, p));
 const text = p => read(p).toString();
 const media = require('./demo-manifest.json');
+const gallery = require('./looks-manifest.json');
+const catalog = require('../../PreviewKit/Sources/FujiPreviewKit/Resources/tables.json');
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 test('demo links match the separate Pages assets and credited originals', () => {
@@ -57,6 +59,25 @@ if (fs.existsSync(path.join(base, 'demo'))) test('the staged gallery matches all
   assert.equal(read('demo/Magazine.pdf').subarray(0, 5).toString(), '%PDF-');
 });
 
+test('the Pages comparison includes the camera reference and every measured look', () => {
+  const pictures = ['camera.jpg', ...catalog.looks.map(look => look.id + '.jpg')];
+  const expected = [...pictures, 'index.html', 'NOTICE.txt'].sort();
+  assert.match(text('index.html'), /href="looks\/"/);
+  assert.deepEqual(Object.keys(gallery).sort(), expected.map(file => 'looks/' + file));
+  for (const hash of Object.values(gallery)) assert.match(hash, /^[a-f0-9]{64}$/);
+  const notice = path.join(__dirname, '../../PreviewKit/Sources/FujiPreviewKit/Resources/NOTICE.txt');
+  assert.equal(gallery['looks/NOTICE.txt'], digest(fs.readFileSync(notice)));
+
+  // Generated photos stay on gh-pages. A staged copy must match the entire reviewed set.
+  const directory = path.join(base, 'looks');
+  if (!fs.existsSync(directory)) return;
+  assert.deepEqual(fs.readdirSync(directory).sort(), expected);
+  for (const [file, hash] of Object.entries(gallery)) assert.equal(digest(read(file)), hash, file);
+  const choices = [...text('looks/index.html').matchAll(/<button data-src="([^"]+)"/g)];
+  assert.deepEqual(choices.map(match => match[1]).sort(), pictures.sort());
+  for (const file of pictures) assert.equal(read('looks/' + file).readUInt16BE(), 0xffd8);
+});
+
 test('the project site stays usable on a repository subpath and loads only local assets', () => {
   for (const name of ['index.html', 'darkroom.html', 'recipes/index.html']) {
     const html = text(name);
@@ -67,6 +88,11 @@ test('the project site stays usable on a repository subpath and loads only local
       } else if (link.startsWith('https://')) {
         assert.equal(kind, 'href');
       } else {
+        if (link === 'looks/' && name === 'index.html') {
+          assert.equal(kind, 'href');
+          assert.ok(Object.hasOwn(gallery, link + 'index.html'));
+          continue;
+        }
         if (link.startsWith('demo/')) {
           assert.ok(Object.hasOwn(media, link));
           continue;
