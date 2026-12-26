@@ -8,3 +8,6 @@
 !/fujibench/*.py
 !/tests/
 !/tests/*.py
+
+!/tools/
+!/tools/verify-apple.swift

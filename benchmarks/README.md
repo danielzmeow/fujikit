@@ -33,6 +33,10 @@ To check a directory for possible source files for future chart work, install Ex
 fujibench donor --raw-dir /path/to/rafs --out "$work/candidates.json"
 ```
 
+### Verify an X-Trans mosaic without hardware
+
+[Run the X100VI sensor experiment](SENSOR.md) with one public, hash-verified uncompressed RAF. It builds seven temporary test files, checks every decoded sensor value and measures the linear RGB recovered at 2,866 positions. Open the resulting report or check the files with a second decoder on macOS. All inputs are synthetic except the public container. Camera acceptance and camera color remain untested.
+
 ## Calibrate a look from your own files
 
 Install ExifTool for real photos (`brew install exiftool` on macOS). Keep the same environment active. Use a private folder outside version control and cloud sync. Substitute your input directories below. Repeat `--jpeg-dir` for additional folders. Each command needs a **new** output path.

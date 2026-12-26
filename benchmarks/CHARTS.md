@@ -82,6 +82,10 @@ The central 20 × 20 `sample` box stays away from the border. For edge controls,
 group by `pair` and read from `side` 0 to 1 along `axis` x or y. The seam is
 the right or bottom boundary of the first patch. Unused gray cells carry no IDs.
 
+## Try the sensor layout
+
+[The offline sensor experiment](SENSOR.md) maps this plan to the 6 × 6 tile structure of one public X100VI file. It verifies the decoded sensor values and sampling boxes with LibRaw. The PNGs remain digital illustrations.
+
 ## Before measuring an X100VI
 
 [JackalCOB's fuji-look-charts](https://github.com/JackalCOB/fuji-look-charts)
