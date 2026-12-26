@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>X100VI · Compare simulations</title>
+<style>
+a{color:#f3b872}body{color:#ebebe8;background:#171716;font:16px system-ui;margin:auto;max-width:1140px;padding:1rem}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:.8rem}
+select,button{background:#222;color:inherit;font:inherit;border:2px solid transparent;padding:.4rem;cursor:pointer}
+button[aria-pressed=true]{border-color:#f3b872}button:focus-visible{outline:3px solid white}
+img{display:block;width:100%;object-fit:contain}button img{height:180px;margin-bottom:.4rem}
+h1{font-size:clamp(1.35rem,3.8vw,2rem);margin:0}
+section:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:.6rem;margin:.8rem 0}
+label{display:grid;min-width:0;gap:.3rem;color:#eee}
+select{width:100%;min-width:0;background:#353532}
+#stage{position:relative;margin:0 auto;background:#080808;cursor:ew-resize;touch-action:pan-y}
+#stage img{height:min(59vh,740px);user-select:none;pointer-events:none}
+#divider{position:absolute;inset:0 auto 0 50%;width:2px;background:#fffd;box-shadow:0 0 3px #0008}
+details{margin:1em 0}summary{cursor:pointer}
+#top{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}
+input{width:100%;margin:.65rem 0;accent-color:#f3b872}p,li{line-height:1.5}
+</style><header><h1>X100VI · Compare 20 looks</h1>
+<p>Drag to compare. Only Camera Provia is a real camera JPEG.</p>
+<section><label>Left<select id="leftMenu"><option>Camera Provia</option><option>Provia</option><option>Velvia</option><option>Astia</option><option>Pro Neg. Hi</option><option>Pro Neg. Std</option><option>Monochrome</option><option>Monochrome + Ye</option><option>Monochrome + R</option><option>Monochrome + G</option><option>Sepia</option><option>Classic Chrome</option><option>Acros</option><option>Acros + Ye</option><option>Acros + R</option><option>Acros + G</option><option>Eterna</option><option>Classic Neg.</option><option>Eterna Bleach Bypass</option><option>Nostalgic Neg.</option><option>Reala Ace</option></select></label>
+<label>Right<select id="rightMenu"><option>Camera Provia</option><option>Provia</option><option>Velvia</option><option>Astia</option><option>Pro Neg. Hi</option><option>Pro Neg. Std</option><option>Monochrome</option><option>Monochrome + Ye</option><option>Monochrome + R</option><option>Monochrome + G</option><option>Sepia</option><option>Classic Chrome</option><option>Acros</option><option>Acros + Ye</option><option>Acros + R</option><option>Acros + G</option><option>Eterna</option><option>Classic Neg.</option><option>Eterna Bleach Bypass</option><option>Nostalgic Neg.</option><option>Reala Ace</option></select></label></section></header>
+<div id="comparison">
+<figure id="stage"><img id="right" src="camera.jpg" alt="Selection"><img id="top" src="camera.jpg" alt="Pinned"><span id="divider"></span></figure>
+<input id="wipe" aria-label="Drag to compare" type="range" min="0" max="100" value="50"></div>
+<button id="pin">Pin right on left</button> <span id="label" aria-live="polite"></span>
+<ul></ul>
+<details><summary>How the previews were made</summary><p>Only the Provia camera JPEG came from the camera. All 20 software previews are approximations. The images were aligned, trimmed and resized for comparison.
+<a href="https://raw.pixls.us/getfile.php/7300/exif/DSCF0074.RAF.exif.txt">Sample 7300</a>
+from raw.pixls.us (<a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>), firmware 1.01.
+<a href="https://github.com/pch/rawmakase/pull/1458">Measurements by RAWmakase contributors</a> ·
+<a href="https://github.com/maam00/fujikit/tree/main/benchmarks">Try your RAF locally</a>.</p>
+<p>Approximate base simulations from RAWmakase measurements. As-shot white balance. Measured on firmware 1.32 at ISO 125, DR100.
+No grain, sharpening, lens corrections or custom adjustments.</p></details>
+<p>Tap a thumbnail or use ← and → to change the right side.</p>
+<main><button data-src="camera.jpg"><img loading="lazy" alt="" src="camera.jpg"><span>Camera Provia</span></button><button data-src="provia.jpg"><img loading="lazy" alt="" src="provia.jpg"><span>Provia</span></button><button data-src="velvia.jpg"><img loading="lazy" alt="" src="velvia.jpg"><span>Velvia</span></button><button data-src="astia.jpg"><img loading="lazy" alt="" src="astia.jpg"><span>Astia</span></button><button data-src="pro-neg-hi.jpg"><img loading="lazy" alt="" src="pro-neg-hi.jpg"><span>Pro Neg. Hi</span></button><button data-src="pro-neg-std.jpg"><img loading="lazy" alt="" src="pro-neg-std.jpg"><span>Pro Neg. Std</span></button><button data-src="monochrome.jpg"><img loading="lazy" alt="" src="monochrome.jpg"><span>Monochrome</span></button><button data-src="monochrome-ye.jpg"><img loading="lazy" alt="" src="monochrome-ye.jpg"><span>Monochrome + Ye</span></button><button data-src="monochrome-r.jpg"><img loading="lazy" alt="" src="monochrome-r.jpg"><span>Monochrome + R</span></button><button data-src="monochrome-g.jpg"><img loading="lazy" alt="" src="monochrome-g.jpg"><span>Monochrome + G</span></button><button data-src="sepia.jpg"><img loading="lazy" alt="" src="sepia.jpg"><span>Sepia</span></button><button data-src="classic-chrome.jpg"><img loading="lazy" alt="" src="classic-chrome.jpg"><span>Classic Chrome</span></button><button data-src="acros.jpg"><img loading="lazy" alt="" src="acros.jpg"><span>Acros</span></button><button data-src="acros-ye.jpg"><img loading="lazy" alt="" src="acros-ye.jpg"><span>Acros + Ye</span></button><button data-src="acros-r.jpg"><img loading="lazy" alt="" src="acros-r.jpg"><span>Acros + R</span></button><button data-src="acros-g.jpg"><img loading="lazy" alt="" src="acros-g.jpg"><span>Acros + G</span></button><button data-src="eterna.jpg"><img loading="lazy" alt="" src="eterna.jpg"><span>Eterna</span></button><button data-src="classic-neg.jpg"><img loading="lazy" alt="" src="classic-neg.jpg"><span>Classic Neg.</span></button><button data-src="eterna-bleach-bypass.jpg"><img loading="lazy" alt="" src="eterna-bleach-bypass.jpg"><span>Eterna Bleach Bypass</span></button><button data-src="nostalgic-neg.jpg"><img loading="lazy" alt="" src="nostalgic-neg.jpg"><span>Nostalgic Neg.</span></button><button data-src="reala-ace.jpg"><img loading="lazy" alt="" src="reala-ace.jpg"><span>Reala Ace</span></button></main>
+<script>
+const by=id=>document.getElementById(id), items=Array.from(document.querySelectorAll('main button'));
+let left=0,right=items.length>1?1:0;
+function show() {
+  by('leftMenu').selectedIndex=left;
+  by('rightMenu').selectedIndex=right;
+  by('top').src=items[left].dataset.src;
+  by('right').src=items[right].dataset.src;
+  by('label').textContent=items[left].textContent+'  /  '+items[right].textContent;
+  items.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===right)));
+}
+if(items.length===1){
+  for(const el of ['wipe','divider','pin','leftMenu','rightMenu'])by(el).hidden=true;
+  document.querySelector('section').hidden=true;
+  document.querySelector('header p').textContent='Approximate base simulation';
+}
+by('leftMenu').onchange=e=>{left=e.target.selectedIndex;show()};
+by('rightMenu').onchange=e=>{right=e.target.selectedIndex;show()};
+items.forEach((b,i)=>b.onclick=()=>{right=i;show();by('comparison').scrollIntoView({block:'center'})});
+by('pin').onclick=()=>{left=right;show()};
+const wipe=by('wipe'), stage=by('stage');
+function draw() {
+  by('top').style.clipPath='inset(0 '+(100-wipe.value)+'% 0 0)';
+  by('divider').style.left=wipe.value+'%';
+}
+function drag(e){
+  const box=stage.getBoundingClientRect();
+  wipe.value=100*(e.clientX-box.left)/box.width;draw();
+}
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);drag(e)};
+stage.onpointermove=e=>{if(stage.hasPointerCapture(e.pointerId))drag(e)};
+wipe.oninput=draw;
+function resize(){
+  const img=by('right');
+  if(img.naturalHeight)by('comparison').style.maxWidth=img.clientHeight*img.naturalWidth/img.naturalHeight+'px';
+}
+by('comparison').style.margin='auto';by('right').onload=resize;window.onresize=resize;resize();
+document.onkeydown=e=>{
+  if(e.target.tagName==='SELECT'||e.target===by('wipe')||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(['ArrowLeft','ArrowRight'].includes(e.key)){
+    right=(right+(e.key==='ArrowRight'?1:-1)+items.length)%items.length;show();
+  }
+};
+show();
+</script></html>
