@@ -25,8 +25,9 @@ Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/fi
 | Develop a folder of RAFs | [Plan and resume batches in Swift or the CLI](docs/BATCH-RAW.md) · [Single-image API](Sources/FujiKit/RawConv/FujiRawConverter.swift) |
 | Build a tethering client | [Recover a missing shutter reply](examples/TetherStarter) · [Rehearsal CLI](docs/TETHER.md) · [Read USB capabilities](Sources/FujiKit/Tether/TetherProbe.swift) |
 | Import photos over Wi-Fi | [Recover from a dropped download and skip duplicates](examples/WirelessStarter) |
-| Exchange recipes between apps | [v1 recipes and plans](docs/RECIPE-EXCHANGE.md) · [v2 archives with extended settings](docs/RECIPE-ARCHIVE.md) · [Test a parser](conformance/recipe-archive-v2) |
+| Exchange recipes between apps | [v1 recipes and plans](docs/RECIPE-EXCHANGE.md) · [v2 archives with extended settings](docs/RECIPE-ARCHIVE.md) · [Test a parser](conformance/recipe-archive-v2) · [What survives a transfer?](conformance/clients/) |
 | Implement another client | [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Compare USB command traces](conformance/) |
+| Inspect base settings on Android | [Read-only Android starter](examples/AndroidStarter/) · X-T50 1.32 developer preview with a simulated camera |
 | Check camera support | [Firmware catalog for apps](records/usb-slots-v1.json) · [Python lookup](examples/usb_catalog/) · [Preflight a report](examples/usb_catalog/preflight.py) · [Hardware evidence](records/) · [Qualify a camera](docs/QUALIFICATION-GUIDE.md) |
 | Preview X100VI looks offline | [Compare 20 simulations](https://maam00.github.io/fujikit/looks/) · [Optional Swift library](PreviewKit/) · [Python renderer and validation](benchmarks/) |
 | Back up a camera from a Mac | [Install the CLI](#quickstart-macos-cli) · [Check model and firmware](#camera-compatibility--adding-your-body) |

@@ -1,0 +1,90 @@
+{
+  "format": "fujikit.client-evidence.v1",
+  "checkedOn": "2026-12-26",
+  "archiveSuite": {
+    "accepted": 13,
+    "rejected": 41,
+    "sha256": "a100c051282b6123e7491321903e07a33136c8d7eddc0c3041d4674a7c8c0b35"
+  },
+  "example": {
+    "case": "all-extras",
+    "effective": {
+      "white_balance": "Auto White Priority",
+      "dynamic_range": "Auto"
+    },
+    "fallback": {
+      "white_balance": "Auto",
+      "dynamic_range": "DR100"
+    },
+    "lost": [
+      "d_range_priority",
+      "dynamic_range",
+      "mono_mg",
+      "mono_wc",
+      "smooth_skin",
+      "white_balance"
+    ]
+  },
+  "clients": [
+    {
+      "name": "Cassini 0.3.0",
+      "repo": "charlesbeaumont/cassini",
+      "revision": "f9bd9322aaaa11f6f12e9b20e22bd51d2da7e8fd",
+      "source": "Sources/Cassini/Model/CameraRecipe.swift#L5-L28",
+      "v1": "model-only",
+      "v2": "unverified",
+      "upstream": "Cassini adds priority, skin, tint and reminders to a Swift recipe.",
+      "check": "isolated-model",
+      "result": "The Mac app compiled against FujiKit 0.9.0. Two isolated model tests passed, including Auto White Priority, inactive tint, Off and zero.",
+      "limit": "Keep ISO and exposure reminders separately. The test mapping refuses Underwater, DR Auto, automatic D-Range Priority and missing tint."
+    },
+    {
+      "name": "Koma 1.0.0",
+      "repo": "danielzmeow/Koma",
+      "revision": "932bc21ac0452ea8af92e8f7309495e28d13fc91",
+      "source": "Koma/Services/FujiKit/CameraStudioService.swift#L401-L420",
+      "v1": "single-or-list",
+      "v2": "unverified",
+      "upstream": "The importer accepts either shape. RecipeDocument exports a list.",
+      "check": "simulated-session",
+      "checkRevision": "75af34e0048333d6b9bdbcefb7cf7e347ca61e47",
+      "result": "Mac and iOS compiled against FujiKit 0.9.0. A separate SDK test read seven slots and checked RAW mode on one simulated connection.",
+      "limit": "File round trips, the live tab switch and camera rendering were not exercised."
+    },
+    {
+      "name": "OpenFugaku",
+      "repo": "openfugaku/openfugaku-tools",
+      "revision": "cba84f101c3dd0c348c18b0ba57ab13a479965c6",
+      "source": "crates/fuji-ptp/src/fujikit.rs#L295-L387",
+      "v1": "reader-writer",
+      "v2": "unverified",
+      "upstream": "The module covers recipes, lists and day or moment plans.",
+      "check": "archive-adapter",
+      "checkRevision": "907cb91e688e9dd2f1ccc181268babc4c0b7615b",
+      "result": "FujiKit’s Rust helper 0.1.1 kept the extras alongside the v1 reader and writer.",
+      "limit": "Three upstream modules ran in a separate adapter. The v1 reader alone never sees the extras."
+    },
+    {
+      "name": "Darkgrade",
+      "repo": "darkgrade/darkgrade",
+      "revision": "62b79ce0cd0be03925d6f358adcb16c1254b06cf",
+      "v1": "unverified",
+      "v2": "unverified",
+      "upstream": "The X100VI driver credits FujiKit for wireless connection behavior.",
+      "check": "source-only",
+      "limit": "Bluetooth and Wi-Fi integration gives no evidence of recipe file support."
+    },
+    {
+      "name": "Shutterline 0.8.38",
+      "repo": "ReVaas/shutterline",
+      "revision": "e2466e1569063b1560df92e25168b5ee5c419a55",
+      "release": "v0.8.38",
+      "v1": "unverified",
+      "v2": "unverified",
+      "upstream": "The release reports corrected X-T50 menu codes and says USB recipe reading is still pending.",
+      "check": "isolated-model",
+      "limit": "Base settings only. App integration, phone USB behavior, file interchange and the active custom slot remain unverified.",
+      "result": "A simulated USB read reached an in-memory Kotlin profile. All 136 integer mappings emitted by the [Android preview](../../examples/AndroidStarter/) matched the pinned codec across 917,504 single-word cases. Five more were held for review."
+    }
+  ]
+}
