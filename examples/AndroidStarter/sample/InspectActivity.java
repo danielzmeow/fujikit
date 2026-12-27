@@ -6,10 +6,15 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.ColorStateList;
+import android.graphics.Insets;
+import android.graphics.Typeface;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
 import android.os.Bundle;
 import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -30,7 +35,11 @@ public final class InspectActivity extends Activity {
     private UsbManager usb;
     private UsbDevice pending;
     private PendingIntent callback;
+    private static final int PAPER = 0xfff6f3ed, INK = 0xff201e1b, MUTED = 0xff59554e;
+    private static final int MARK = 0xffa5341e, RULE = 0xffd2ccc1;
     private TextView output;
+    private LinearLayout setup;
+    private LinearLayout settings;
     private Button button;
     private final BroadcastReceiver permissionResult = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -47,33 +56,120 @@ public final class InspectActivity extends Activity {
         super.onCreate(state);
         usb = getSystemService(UsbManager.class);
         registerReceiver(permissionResult, new IntentFilter(action), Context.RECEIVER_NOT_EXPORTED);
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(getResources().getDisplayMetrics().density * 20);
-        body.setPadding(pad, pad, pad, pad);
-        TextView intro = new TextView(this);
-        intro.setTextSize(19);
-        intro.setText("X-T50 · firmware 1.32\n\nUse USB RAW CONV./BACKUP RESTORE. "
-                + "Connect only one Fujifilm device. Close other camera apps.\n\n"
-                + "Experimental read of base settings. No slot selection or camera changes.\n");
-        body.addView(intro);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(PAPER);
+        scroll.setFillViewport(true);
+        LinearLayout body = column();
+        scroll.addView(body);
+        setContentView(scroll);
+        fitSystemBars(scroll);
+
+        text(body, "FujiKit    /    USB inspector", 16, INK, 0).setTypeface(Typeface.DEFAULT_BOLD);
+        rule(body, 15);
+        text(body, "DEVELOPER PREVIEW", 12, MARK, 24).setLetterSpacing(0.11f);
+        heading(body, "Base settings", 34, 4);
+        text(body, "X-T50   ·   Firmware 1.32", 17, INK, 2);
+        text(body, "Check 14 manual settings against your camera menu. "
+                + "This read skips custom slots and leaves the camera unchanged.", 16, MUTED, 14);
+        setup = column();
+        add(body, setup, 22);
+        text(setup, "Before connecting", 16, INK, 0).setTypeface(Typeface.DEFAULT_BOLD);
+        text(setup, "Close other camera apps. Set the camera to USB RAW CONV./BACKUP RESTORE, "
+                + "then connect just one Fujifilm device.", 16, MUTED, 4);
+
         button = new Button(this);
         button.setText("Read base settings");
+        button.setAllCaps(false);
+        button.setTextSize(17);
+        button.setMinHeight(dp(58));
+        button.setTextColor(PAPER);
+        button.setBackgroundTintList(new ColorStateList(
+                new int[][] { {-android.R.attr.state_enabled}, {} }, new int[] {MUTED, MARK}));
         button.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { choose(); }
         });
-        body.addView(button);
-        output = new TextView(this);
-        output.setTextSize(16);
-        body.addView(output);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(body);
-        setContentView(scroll);
+        add(body, button, 16);
+        output = text(body, "Results stay in memory. Nothing is saved or uploaded.", 15, MUTED, 8);
+        output.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        settings = column();
+        add(body, settings, 0);
+    }
+
+    // Android 15+ draws behind system bars. Use the same inset math on 13–14.
+    @SuppressWarnings("deprecation")
+    private void fitSystemBars(ScrollView scroll) {
+        if (android.os.Build.VERSION.SDK_INT < 35) {
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setStatusBarColor(0);
+            getWindow().setNavigationBarColor(0);
+        }
+        WindowInsetsController bars = getWindow().getInsetsController();
+        int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (bars != null) bars.setSystemBarsAppearance(light, light);
+        scroll.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                int width = dp(getResources().getConfiguration().screenWidthDp);
+                int gutter = Math.max(dp(22), (width - safe.left - safe.right - dp(580)) / 2);
+                view.setPadding(safe.left + gutter, safe.top + dp(20),
+                        safe.right + gutter, safe.bottom + dp(28));
+                return insets;
+            }
+        });
+        scroll.requestApplyInsets();
+    }
+
+    private int dp(int n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
+    }
+
+    private LinearLayout column() {
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        return group;
+    }
+
+    private void add(LinearLayout parent, View view, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(gap);
+        parent.addView(view, params);
+    }
+
+    private void rule(LinearLayout parent, int gap) {
+        View line = new View(this);
+        line.setBackgroundColor(RULE);
+        line.setMinimumHeight(dp(1));
+        add(parent, line, gap);
+    }
+
+    private TextView text(LinearLayout parent, String value, int sp, int color, int gap) {
+        TextView label = new TextView(this);
+        label.setText(value);
+        label.setTextSize(sp);
+        label.setLineSpacing(0, 1.08f);
+        label.setTextColor(color);
+        add(parent, label, gap);
+        return label;
+    }
+
+    private void heading(LinearLayout parent, String value, int sp, int gap) {
+        TextView label = text(parent, value, sp, INK, gap);
+        label.setTypeface(Typeface.SERIF);
+        label.setAccessibilityHeading(true);
+    }
+
+    private void progress(String message) {
+        output.setTextColor(MUTED);
+        output.setText(message);
     }
 
     private void choose() {
         button.setEnabled(false);
-        output.setText("");
+        button.setText("Read base settings");
+        settings.removeAllViews();
+        progress("Looking for a USB camera…");
         UsbDevice selected = null;
         if (usb == null) { show("USB host unavailable."); return; }
         for (UsbDevice d : usb.getDeviceList().values()) {
@@ -87,6 +183,7 @@ public final class InspectActivity extends Activity {
             pending = selected;
             callback = PendingIntent.getBroadcast(this, 0, new Intent(action).setPackage(getPackageName()),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_ONE_SHOT);
+            progress("Waiting for USB permission…");
             usb.requestPermission(selected, callback);
         } catch (SecurityException | IllegalArgumentException e) {
             cancelRequest();
@@ -102,48 +199,72 @@ public final class InspectActivity extends Activity {
             show("Permission denied or camera disconnected.");
             return;
         }
-        output.setText("Reading base settings…");
+        progress("Reading base settings…");
         worker.execute(new Runnable() {
             @Override public void run() {
-                String result;
+                BaseRecipe result = null;
+                String failure = null;
                 try {
-                    result = describe(AndroidRecipeReader.read(usb, selected, 5000));
+                    RecipeReader.Snapshot sample = AndroidRecipeReader.read(usb, selected, 5000);
+                    if (sample.unavailable.isEmpty()) {
+                        result = BaseRecipe.decode(sample.model, sample.firmware, sample.words);
+                    } else {
+                        StringBuilder missing = new StringBuilder("Incomplete read. Missing properties");
+                        for (int id : sample.unavailable.keySet()) {
+                            missing.append(String.format(Locale.ROOT, " 0x%04X", id));
+                        }
+                        failure = missing.toString();
+                    }
                 } catch (IOException e) {
-                    result = e.getMessage();
+                    failure = e.getMessage();
                 } catch (IllegalArgumentException | SecurityException e) {
-                    result = "Unsupported data or lost USB permission.";
+                    failure = "Unsupported data or lost USB permission.";
                 }
-                final String message = result;
+                final BaseRecipe recipe = result;
+                final String message = failure;
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        if (!isDestroyed() && !isFinishing()) show(message);
+                        if (isDestroyed() || isFinishing()) return;
+                        if (recipe != null) display(recipe);
+                        else show(message == null ? "Unable to read base settings." : message);
                     }
                 });
             }
         });
     }
 
-    private static String describe(RecipeReader.Snapshot sample) {
-        StringBuilder text = new StringBuilder("Base / manual settings\n");
-        if (!sample.unavailable.isEmpty()) {
-            text.append("Incomplete read. Missing properties\n");
-            for (int id : sample.unavailable.keySet()) text.append(String.format(Locale.ROOT, "0x%04X ", id));
-            return text.toString();
-        }
-        BaseRecipe recipe = BaseRecipe.decode(sample.model, sample.firmware, sample.words);
-        text.append("Compare against the menu. * marks values still needing confirmation.\n");
+    private void display(BaseRecipe recipe) {
+        setup.setVisibility(View.GONE);
+        button.setText("Read again");
+        progress("Read complete. Compare starred values with the camera menu. "
+                + "Each property ID is followed by its raw value.");
+        heading(settings, "Manual settings", 25, 20);
         for (BaseRecipe.Field f : recipe.fields()) {
-            text.append("\n").append(f.key).append("   ").append(f.value == null ? "Unknown" : f.value);
-            if (f.evidence != BaseRecipe.Evidence.MENU_MATCHED) text.append(" *");
-            text.append(String.format(Locale.ROOT, "  (0x%04X)", f.word));
-            if (f.mayBeInactive) text.append(" · may be inactive");
-            if (f.profileValue == null) text.append(" · review only");
-            text.append("\n");
+            rule(settings, 14);
+            LinearLayout row = column();
+            row.setScreenReaderFocusable(true);
+            add(settings, row, 12);
+            String name = f.key.replaceAll("([A-Z])", " $1").toLowerCase(Locale.ROOT)
+                    .replace("wb shift", "WB shift").replace("high iso nr", "high ISO NR")
+                    .replace("color chrome fx blue", "Color Chrome FX Blue");
+            name = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+            text(row, name, 14, MUTED, 0);
+            boolean needsCheck = f.evidence != BaseRecipe.Evidence.MENU_MATCHED;
+            String value = f.value == null ? "Unknown" : f.value;
+            text(row, needsCheck ? value + " *" : value, 20, INK, 1).setTypeface(Typeface.DEFAULT_BOLD);
+            text(row, String.format(Locale.ROOT, "0x%04X   →   0x%04X", f.property, f.word), 13, MUTED, 2)
+                    .setTypeface(Typeface.MONOSPACE);
+            String note = needsCheck ? "Check against menu" : "";
+            if (f.mayBeInactive) note += (note.isEmpty() ? "" : "  ·  ") + "May be inactive";
+            if (f.profileValue == null) note += (note.isEmpty() ? "" : "  ·  ") + "Review only";
+            if (!note.isEmpty()) text(row, note, 14, MARK, 3);
         }
-        return text.toString();
+        button.setEnabled(true);
     }
 
     private void show(String message) {
+        setup.setVisibility(View.VISIBLE);
+        output.setTextColor(MARK);
         output.setText(message);
         button.setEnabled(true);
     }
