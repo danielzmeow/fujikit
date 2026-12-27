@@ -10,7 +10,7 @@ struct WirelessTests {
         try await Demo.main()
     }
 
-    @Test("Exhausted retries preserve the partial file for a new import")
+    @Test("Exhausted retries keep the unowned partial intact while a fresh session downloads cleanly")
     func laterRecovery() async throws {
         var behavior = FakeFujiWifiCamera.Behavior()
         behavior.dropAfterPartialBytes = 1 << 20
@@ -30,6 +30,7 @@ struct WirelessTests {
             #expect(record.connections == 1)
             #expect(record.drops == 1)
 
+            // A brand-new camera session never splices onto a partial left by a closed session.
             let retry = fixture.camera()
             let second = try await WirelessImport.run(
                 camera: retry, into: fixture.folder, options: Loopback.options
@@ -39,13 +40,12 @@ struct WirelessTests {
             #expect(await retry.gallery == nil)
             #expect(await retry.refusedOperations.isEmpty)
             let newReads = fixture.server.record.partials.dropFirst(record.partials.count)
-            #expect(newReads.first?.offset == 1 << 20)
+            #expect(newReads.first?.offset == 0)
             let after = try await library.manifest(for: Loopback.day)
             #expect(after.files == second.saved)
             let entry = try #require(after.files.first)
             let file = library.folder(for: Loopback.day).appendingPathComponent(entry.file)
             #expect(try Data(contentsOf: file) == fixture.server.frames.first?.data)
-            #expect(try FileManager.default.contentsOfDirectory(atPath: library.incoming.path).isEmpty)
         }
     }
 

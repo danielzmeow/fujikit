@@ -21,10 +21,11 @@ enum Demo {
             let record = fixture.server.record
             let offsets = record.partials.map(\.offset)
             guard record.drops == 1, record.connections == 2,
-                  offsets.starts(with: [0, 1 << 20, 1 << 20]) else {
-                throw ImportError.invalid("Expected one reconnect and a retry of the interrupted window.")
+                  offsets.starts(with: [0, 1 << 20, 0, 1 << 20]),
+                  record.partials[2].length == 512 else {
+                throw ImportError.invalid("Expected one reconnect, a 512-byte prefix check, and a retry of the interrupted window.")
             }
-            print("Resumed at byte \(offsets[2]). Verified all \(entry.size) bytes.")
+            print("Verified prefix and resumed at byte \(offsets[3]). Verified all \(entry.size) bytes.")
 
             // Reopen the library from disk. A complete import needs no second file transfer.
             let second = try await WirelessImport.run(

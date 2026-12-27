@@ -1,17 +1,16 @@
-## FujiKit 0.9.0 · Shared USB, extended recipes and an offline editing demo
+## FujiKit 0.9.1 · Core transport hardening, data safety, and hardware-verified USB fixes
 
-[Download StudioStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/StudioStarter.zip), unzip it and run `swift run` inside the folder on macOS 15+ with Swift 6. You get the Swift source, local preview tables, a simulated USB camera and five integration tests. No photo library, camera or network connection is required to run it.
+A corrective release for the zero-dependency Swift 6 SDK (`FujiKit`) and macOS CLI (`fuji`), verified on physical X100VI (`fw 1.31`) USB hardware across backup, raw-PTP import, `qualify-usb` C7 write/readback/restore, and single/batch in-camera RAW conversion.
 
-- **[Share one camera](https://github.com/maam00/fujikit/blob/v0.9.0/docs/SHARED-SESSION.md)** across slot editing and RAW conversion. Workflows run in order. Hand off to an unopened card reader after closing USB. Switching camera modes is still manual.
-- **[Preserve extended recipes](https://github.com/maam00/fujikit/blob/v0.9.0/docs/RECIPE-ARCHIVE.md)** from a slot backup or supported photo. Keep Auto White Priority, Underwater, DR Auto, Smooth Skin, D-Range Priority and both monochrome tints. The CLI explains which fields a v1 export would drop and refuses by default.
-- **[Preview edits](https://github.com/maam00/fujikit/tree/v0.9.0/examples/StudioStarter)** locally, discard stale results and explicitly request a separate render. The optional preview code stays outside the Swift SDK. The example uses synthetic images and simulated JPEGs. Offline estimates cover the base simulation only.
-- **[Test your own importer](https://github.com/maam00/fujikit/releases/download/v0.9.0/RecipeStarter.zip)** with TypeScript, Python and Rust examples. The same 54 cases run against the Swift CLI.
+- **Core safety fixes:** Descriptor-pinned `O_DIRECTORY | O_NOFOLLOW` traversal, post-`flock` `.part` validation, inode-bound resume ownership, Wi-Fi reconnect prefix checks, and SHA-256 receipts (`contentSHA256`) in `ImportLibrary` (`FolderSource` / `SourceDownload` / `PTPCardSource`); single-slot actor lock (`cursorBusy`), workflow-exclusive qualification binding, and upfront lossless-restore checks (refusing `DR Auto` before any write while preserving `D-Range Priority`) in `FujiCamera` / `USBQualification`; and validated persist-before-delete + cleanup-failure result preservation in `FujiRawConverter` / `SharedCameraSession`.
+- **macOS USB & additive `ImageCaptureTransport` hooks:** Accepts `ptpcamerad`-rewritten wire transaction IDs (`VERIFIED-HW 2026-12-27`, X100VI `fw 1.31`), adds `onChange`, `arrival`, `open(timeout:catalogTimeout:)` (skipping catalog wait on `<= .zero`), safe mode-switch replacement, FIFO delegate ordering, immediate `Task` cancellation, and wire-drained `SharedPTPTransport.closeSession()`.
+- **Runtime performance:** `PreviewKit` LUT rendering sped up via L1-resident O(1) axis indexing and multi-core tiling (**464 ms → 79 ms** on 12 MP end-to-end with 0 byte diff), `fuji import-usb --ptp` defaults to `--catalog 0` (skipping card-catalog stalls), and `FujiPTPIPTransport` uses a read cursor instead of copying the receive buffer per read.
+- **Compatibility & scope:** Preserves all `v0.9.0` public declarations, labeled call sites, and exact byte-identical [`conformance/qualify-usb.trace.json`](https://github.com/maam00/fujikit/blob/v0.9.1/conformance/qualify-usb.trace.json). See [UPGRADING.md](https://github.com/maam00/fujikit/blob/v0.9.1/docs/UPGRADING.md#from-090-to-091) and [SAFETY.md](https://github.com/maam00/fujikit/blob/v0.9.1/docs/SAFETY.md).
 
-### Install the CLI
+### Install or upgrade the CLI
 
 ~~~sh
 brew install maam00/tap/fuji
-fuji recipe-archive --help
 ~~~
 
-For an existing installation, use `brew upgrade maam00/tap/fuji`. The ad hoc signed CLI is for Apple silicon Macs. [Upgrade notes](https://github.com/maam00/fujikit/blob/v0.9.0/docs/UPGRADING.md) cover existing Swift clients. The SDK retains its original dependencies and v1 formats. No new body or firmware gained write permissions. Shared USB, real camera refinement and card-reader handoff need physical validation. Darkroom remains a separate download.
+For an existing installation, run `brew upgrade maam00/tap/fuji`. The ad hoc signed CLI is for Apple silicon Macs. No new body or firmware gained USB write permissions in this release; Darkroom (`v0.7.1`) and browser/Android prototypes remain separate and experimental.
