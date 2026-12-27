@@ -6,6 +6,7 @@ import {
   slotToArchive,
   stringifyArchive,
   parseArchive,
+  parseRecipes,
   archiveToSlot,
   fromCLIBackup,
   toCLIBackup,
@@ -21,6 +22,7 @@ const node = (tag, text) => {
 let camera,
   backup,
   current,
+  imported,
   archive,
   source,
   controller,
@@ -59,7 +61,7 @@ function action(id, work, target = 'message', event = 'click') {
       for (const control of controls) control.disabled = wasDisabled.includes(control)
       el('export').disabled = !archive
       counts()
-      el('compare').disabled = !frames[current?.settings.d192]
+      el('compare').disabled = !current?.settings.d192 || !frames[current.settings.d192]
     }
   })
 }
@@ -169,8 +171,8 @@ function inspect(item) {
   el('slot').textContent = 'C' + item.number + '  /  ' + backup.model
   el('extra').replaceChildren()
   el('advanced').hidden = true
-  const photo = frames[item.settings.d192]
-  el('preview').src = photo ?? frames[0]
+  const photo = item.settings.d192 && frames[item.settings.d192]
+  el('preview').src = photo || frames[0]
   el('film').textContent = photo ? 'Base look' : 'Camera Provia'
   el('caption').textContent = photo ? 'Base simulation only' : 'No preview for this setting'
   el('compare').disabled = !photo
@@ -183,7 +185,9 @@ function inspect(item) {
   note('report', '')
   el('log').hidden = true
   try {
-    const result = slotToArchive(item, { allowLossy: true })
+    const result = imported
+      ? { archive: imported[item.number - 1], losses: [] }
+      : slotToArchive(item, { allowLossy: true })
     archive = result.archive
     if (result.losses.length) {
       el('loss').hidden = false
@@ -227,8 +231,9 @@ function inspect(item) {
   }
 }
 
-function display(doc, title) {
+function display(doc, title, originals) {
   if (!doc.slots.length) throw new Error('No slots in this file')
+  imported = originals
   backup = doc
   source = title
   el('review').hidden = true
@@ -334,14 +339,20 @@ action(
     const bytes = new Uint8Array(await file.arrayBuffer())
     const hint = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     let doc,
+      originals,
       losses = []
-    if (hint?.format === 'fujikit.recipe-archive.v2') {
-      const result = archiveToSlot(parseArchive(bytes), 1, { allowLossy: true })
-      doc = { kind: 'fuji-slots', model: 'X100VI', slots: [result.slot] }
-      losses = result.losses
+    if (hint?.format === 'fujikit.recipe-archive.v2' || hint?.film_sim || Array.isArray(hint)) {
+      originals = hint?.format ? [parseArchive(bytes)] : parseRecipes(bytes)
+      const slots = originals.map((look, i) => {
+        const { slot, losses: changes } = archiveToSlot(look, i + 1, { allowLossy: true })
+        if (changes.length && !losses.length) losses.push('Recipe notes stay in the recipe export only')
+        return slot
+      })
+      doc = { kind: 'fuji-slots', model: 'X100VI', slots }
     } else if (hint?.kind) doc = parseBackup(bytes)
-    else ({ backup: doc, losses } = fromCLIBackup(bytes, { allowLossy: true }))
-    display(doc, file.name)
+    else if (hint?.slots) ({ backup: doc, losses } = fromCLIBackup(bytes, { allowLossy: true }))
+    else throw new Error('Choose a recipe, a pack of up to seven looks, a v2 archive or a slot backup.')
+    display(doc, file.name, originals)
     if (losses.length) {
       el('review').textContent = 'Keep the original file. ' + losses.join('. ')
       el('review').hidden = false

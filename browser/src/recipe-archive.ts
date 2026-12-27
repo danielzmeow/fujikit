@@ -103,7 +103,25 @@ function choice(value: unknown, key: string, table: object) {
 
 /** Decode the original UTF-8 bytes or text, before another parser can hide duplicates. */
 export function parseArchive(input: string | Uint8Array): Archive {
-  const doc = parseJSON(input)
+  return checkedArchive(parseJSON(input))
+}
+
+/** Lift one Recipe Exchange v1 look or an ordered pack into portable archives. */
+export function parseRecipes(input: string | Uint8Array): Archive[] {
+  const value = parseJSON(input)
+  const recipes = Array.isArray(value) ? value : [value]
+  if (!recipes.length || recipes.length > 7) throw Error('Expected one to seven recipes')
+  return recipes.map((recipe) => {
+    object(
+      recipe,
+      recipeKeys.filter((key) => key !== 'why'),
+      ['why']
+    )
+    return checkedArchive({ format, recipe: { why: '', ...recipe }, extras: {} })
+  })
+}
+
+function checkedArchive(doc: unknown): Archive {
   object(doc, ['format', 'recipe', 'extras'])
   const { recipe: r, extras: x } = doc
   if (doc.format !== format) throw Error('Expected a FujiKit Recipe Archive v2')

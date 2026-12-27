@@ -78,9 +78,15 @@ try {
   const original = await download('#backup')
   assert.equal(parseBackup(original).slots.length, 7)
   const cli = await download('#cli')
+  const pack = await readFile('../examples/recipes/classic-chrome-day.json')
+  await page.setInputFiles('#json', { name: 'looks.json', mimeType: 'application/json', buffer: pack })
+  await page.waitForFunction(() => document.querySelectorAll('.slot').length === 3)
+  await page.locator('.slot').nth(1).click()
+  assert.deepEqual(parseArchive(await download('#export')).recipe, JSON.parse(pack)[1])
   for (const [bytes, count] of [
     [recipe, 1],
     [cli, 7],
+    [Buffer.from(JSON.stringify(JSON.parse(pack)[0])), 1],
     [original, 7],
   ]) {
     await page.setInputFiles('#json', { name: 'backup.json', mimeType: 'application/json', buffer: bytes })

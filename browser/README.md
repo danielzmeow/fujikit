@@ -65,7 +65,7 @@ const originalJSON = stringifyBackup(original)
 
 The default conversion refuses any loss. Review the returned list before using a lossy result. Import preserves unrecognized slot words, including values that cannot be safely written. A missing color dial on monochrome looks requires explicit approval to project a neutral value. Use the original backup for recovery. A v2 recipe describes a look. It cannot represent every piece of camera state.
 
-The lab accepts `fuji-slots`, FujiKit CLI slot JSON and a single v2 archive. Slot names must be printable ASCII, up to 25 characters. A CLI export deliberately lacks a serial or firmware, so use it for offline conversion only. Inspect C1 using `fuji recipe-archive from-slot fuji-cli-slots.json 1`. The inverse SDK call is `fromCLIBackup`. Review any losses before discarding metadata.
+The lab accepts `fuji-slots`, FujiKit CLI slot JSON, a single v2 archive and one to seven looks from [Recipe Exchange](https://maam00.github.io/fujikit/recipes/). Use `parseRecipes(bytes)` to convert a v1 look or pack into an ordered array of v2 archives. Recipe notes survive recipe export. Camera slots have no notes field. For day or moment plans, extract a look in the editor first. Slot names must be printable ASCII, up to 25 characters. A CLI export deliberately lacks a serial or firmware, so use it for offline conversion only. Inspect C1 using `fuji recipe-archive from-slot fuji-cli-slots.json 1`. The inverse SDK call is `fromCLIBackup`. Review any losses before discarding metadata.
 
 ## Connect an X100VI
 

@@ -10,6 +10,7 @@ import {
   stringifyBackup,
   parseBackup,
   parseArchive,
+  parseRecipes,
   stringifyArchive,
   toCLIBackup,
   fromCLIBackup,
@@ -45,6 +46,25 @@ const slot = { number: 3, name: 'Window Light', settings }
 const backup = { kind: 'fuji-slots', model: 'X100VI', slots: [slot] }
 const makeSlot = (changes) => ({ ...slot, settings: { ...settings, ...changes } })
 const portable = { ...sample, recipe: { ...sample.recipe, why: '' } }
+
+test('Recipe Exchange v1 singles and packs preserve notes and enforce original byte validation', () => {
+  const bytes = read('examples/recipes/classic-chrome-day.json')
+  const pack = JSON.parse(bytes)
+  assert.deepEqual(
+    parseRecipes(bytes),
+    pack.map((recipe) => ({ format, recipe, extras: {} }))
+  )
+  const { why, ...first } = pack[0]
+  assert.equal(parseRecipes(JSON.stringify(first))[0].recipe.why, '')
+  const raw = JSON.stringify(first)
+  assert.throws(() => parseRecipes(raw.replace('{', '{"name":"other",')), /Duplicate/)
+  assert.throws(() => parseRecipes(raw.replace('-0.5', '-5e-1')), /exponent/)
+  assert.throws(() => parseRecipes('[]'), /seven/)
+  assert.throws(() => parseRecipes(JSON.stringify(Array(8).fill(first))), /seven/)
+  assert.throws(() => parseRecipes(JSON.stringify({ ...first, why: null })))
+  assert.throws(() => parseRecipes(JSON.stringify({ ...first, unknown: 4 })))
+  assert.throws(() => parseArchive(raw))
+})
 
 test('Recipe Archive v2 corpus agrees with the shared reader, including original input bytes', () => {
   const suite = cases()

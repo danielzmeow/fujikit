@@ -2,7 +2,14 @@ import type { Backup, Slot } from './protocol.js'
 import { encodeJSON, object, parseJSON, range } from './recipe-json.js'
 import { decodeWords, encodeWords, parseArchive, type Archive } from './recipe-archive.js'
 
-export { parseArchive, stringifyArchive, type Archive, type Recipe, type Extras } from './recipe-archive.js'
+export {
+  parseArchive,
+  parseRecipes,
+  stringifyArchive,
+  type Archive,
+  type Recipe,
+  type Extras,
+} from './recipe-archive.js'
 
 export interface ConversionOptions {
   /** Review losses before using a conversion. This never permits malformed settings. */
