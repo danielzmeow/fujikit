@@ -184,12 +184,12 @@
 
   function startingValues(look) {
     return Object.fromEntries(Object.keys(controls).map(key =>
-      [key, String(key === 'kelvin' ? look.kelvin || 5500 : look[key] ?? '')]));
+      [key, String(key === 'kelvin' ? look.kelvin || 5500 : look[key] ?? '').replace(/\r\n?/g, '\n')]));
   }
   function addDraft(look, label) {
     const initial = startingValues(look);
     preset.add(new Option(label, String(drafts.length)));
-    drafts.push({initial, values: {...initial}});
+    drafts.push({initial, values: {...initial}, original: look});
   }
   exchange.presets.forEach(look => addDraft(look, look.name));
 
@@ -204,10 +204,6 @@
   function importLook(look) {
     if (look.name.length > 100 || (look.why || '').length > 500 || /[\n\r]/.test(look.name)) {
       feedback.textContent = 'Shorten the name to one line of 100 characters and notes to 500 to edit a copy.';
-      return;
-    }
-    if (look.white_balance !== 'Kelvin' && look.kelvin) {
-      feedback.textContent = 'This look stores a temperature outside Kelvin mode. Set kelvin to 0 in a copy before editing.';
       return;
     }
     addDraft(look, 'Imported · ' + (look.name || 'Untitled'));
@@ -263,7 +259,9 @@
       showPhoto();
     }
     try {
-      const text = checking ? pasted.value : exchange.build(Object.fromEntries(new FormData(form)));
+      if (checking && fileIssue) throw Error(fileIssue);
+      const text = checking ? pasted.value :
+        exchange.build(Object.fromEntries(new FormData(form)), drafts[preset.selectedIndex].original);
       const {count, kind} = exchange.validate(text);
       if (checking) listContents(text, kind);
       status.textContent = 'Valid v1 JSON · ' + count + (count === 1 ? ' look' : ' looks');
@@ -274,8 +272,13 @@
       byID('download').disabled = byID('copy').disabled = false;
       return text;
     } catch (e) {
-      status.textContent = empty ? 'Waiting for JSON' : e.message;
-      status.className = empty ? '' : 'error';
+      if (checking && fileIssue) {
+        byID('summary').textContent = pasted.value ?
+          'The previous text is unchanged. Edit it to check again or open another file.' :
+          'Open another file or paste JSON to check it.';
+      }
+      status.textContent = empty && !fileIssue ? 'Waiting for JSON' : e.message;
+      status.className = empty && !fileIssue ? '' : 'error';
       preview.textContent = '';
       preview.hidden = true;
       byID('invalid').hidden = false;
@@ -298,21 +301,32 @@
   }
 
   let revision = 0;
+  let fileIssue = '';
   async function readFile(file) {
     if (!file) return;
     const current = ++revision;
+    // Never export or offer to edit the previous file while replacing it.
+    byID('download').disabled = byID('copy').disabled = true;
+    byID('contents').replaceChildren();
+    byID('extract-help').hidden = true;
+    byID('summary').textContent = 'Reading file…';
+    status.textContent = '';
+    feedback.textContent = '';
     try {
       if (file.size > 1048576) throw Error('Keep the file at or below 1 MiB.');
       const bytes = await file.arrayBuffer();
       if (current !== revision || !form.hidden) return;
       pasted.value = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
+      fileIssue = '';
       update();
       pasted.focus({preventScroll:true});
       pasted.setSelectionRange(0,0);
       pasted.scrollTop = 0;
     } catch (e) {
-      if (current === revision) feedback.textContent = e instanceof TypeError ?
+      if (current !== revision || !form.hidden) return;
+      fileIssue = e instanceof TypeError ?
         'Choose a UTF-8 JSON file.' : 'Cannot open this file. ' + e.message;
+      update();
     }
   }
   byID('create').addEventListener('click', () => mode(false));
@@ -336,6 +350,7 @@
   });
   byID('example').addEventListener('click', () => {
     revision++;
+    fileIssue = '';
     pasted.value = JSON.stringify(exchange.presets, null, 2);
     update();
     pasted.focus({preventScroll:true});
@@ -347,7 +362,7 @@
     if (event.target === preset) return;
     update();
   });
-  pasted.addEventListener('input', () => { revision++; update(); });
+  pasted.addEventListener('input', () => { revision++; fileIssue = ''; update(); });
   preset.addEventListener('change', () => selectDraft(false));
   byID('reset').addEventListener('click', () => selectDraft(true));
   byID('copy').addEventListener('click', async () => {

@@ -104,6 +104,12 @@ test('an incomplete or relabeled core suite cannot pass, optional scenarios may 
     t => { delete t.scenarios[0].phases[0].outcome },
     t => { delete t.scenarios[0].phases[0].outcome.checks.write },
     t => { t.scenarios[0].phases[0].commands = [] },
+    t => { t.scenarios[0].phases[2].outcome.result = 'restart_pending' },
+    t => { t.scenarios.at(-1).phases[0].outcome.result = 'qualified' },
+    t => {
+      t.scenarios[0].phases.length = 1
+      t.scenarios[0].phases[0].outcome.result = 'not_qualified'
+    },
   ]) {
     const trace = structuredClone(core)
     change(trace)
@@ -120,4 +126,22 @@ test('malformed port records and unexpected early refusals fail the core run', a
   assert.match(log, /malformed port record/)
   assert.match(log, /reference runs, port refuses/)
   assert.match(log, /2 core scenario/)
+})
+
+test('the caller-facing verdict must agree with the final qualification record', async () => {
+  const port = scriptedPort(reference)
+  for (const name of ['runUSBQualification', 'runUSBRestartCheck']) {
+    const invoke = port[name]
+    port[name] = async (...args) => {
+      const response = await invoke(...args)
+      if (response.record.result === 'not_qualified') response.ok = true
+      if (response.record.result === 'qualified') delete response.ok
+      return response
+    }
+  }
+  const log = []
+  const code = await runConformance(port, reference, line => log.push(line))
+  assert.equal(code, 1)
+  assert.match(log.join('\n'), /run: port ok flag disagrees with not_qualified/)
+  assert.match(log.join('\n'), /restart-check-2: port ok flag disagrees with qualified/)
 })

@@ -28,11 +28,29 @@ export function decode(input) {
   return doc;
 }
 
+// Validate the in-memory shape before JSON.stringify can discard an extra,
+// coerce a Map into {}, or call a custom toJSON that hides a lossy downgrade.
+function checkRecord(record, root = false) {
+  if (!record || typeof record !== 'object' ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(record))) {
+    throw Error('Expected a plain archive object.');
+  }
+  for (const key of Reflect.ownKeys(record)) {
+    const field = Object.getOwnPropertyDescriptor(record, key);
+    if (typeof key !== 'string' || !field.enumerable || !Object.hasOwn(field, 'value')) {
+      throw Error('Expected enumerable archive data fields.');
+    }
+    const value = field.value;
+    if (root && (key === 'recipe' || key === 'extras')) checkRecord(value);
+    else if (typeof value !== 'string' && !Number.isFinite(value)) {
+      throw Error('Expected text or a finite number. Omit unset fields explicitly.');
+    }
+  }
+}
+
 export function encode(doc) {
-  const text = JSON.stringify(doc, (_, value) => {
-    if (value === undefined) throw Error('Omit unset fields explicitly.');
-    return value;
-  });
+  checkRecord(doc, true);
+  const text = JSON.stringify(doc);
   decode(text);
   return text;
 }

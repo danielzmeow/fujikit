@@ -67,3 +67,16 @@ test('recipe page has no external scripts, remote requests or HTML injection sin
   assert.doesNotMatch(read('index.html'), /(?:src=|stylesheet" href=")https?:/);
   assert.doesNotMatch(read('builder.js') + read('exchange.js'), /innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest|sendBeacon|localStorage/);
 });
+
+test('editing an imported recipe preserves optional notes and dormant values', () => {
+  const fixture = id => vectors.vectors.find(v => v.id === id).document;
+  for (const original of [fixture('inactive-kelvin'), fixture('kelvin-no-note'),
+    ...fixture('absent-and-empty-notes'), { ...example[0], why: 'line 1\r\nline 2\rline 3' }]) {
+    const fields = { ...values(original), why: (original.why ?? '').replace(/\r\n?/g, '\n') };
+    if (original.white_balance !== 'Kelvin') delete fields.kelvin;
+    assert.deepEqual(JSON.parse(tool.build(fields, original)), original);
+    const renamed = { ...fields, name: 'Copy' };
+    assert.deepEqual(JSON.parse(tool.build(renamed, original)), { ...original, name: 'Copy' });
+    assert.equal(JSON.parse(tool.build({ ...fields, why: 'New note' }, original)).why, 'New note');
+  }
+});

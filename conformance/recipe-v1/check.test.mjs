@@ -22,7 +22,7 @@ test('the local site adapter checks all vectors, including camera-incompatible d
 });
 
 test('the adapter receives raw duplicate keys and numeric tokens byte for byte', () => {
-  for (const id of ['duplicate-key', 'nested-duplicate', 'double-rounding', 'exponent', 'utf8-bom']) {
+  for (const id of ['duplicate-key', 'nested-duplicate', 'double-rounding', 'exponent', 'utf8-bom', 'bad-utf8']) {
     const item = vector(id);
     const exact = adapter(`
       const bytes = require('node:fs').readFileSync(0);

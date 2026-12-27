@@ -55,7 +55,7 @@ The [runner](examples/filmkit-studio.mjs) also accepts a local port. Only use a 
 node --experimental-strip-types conformance/examples/filmkit-studio.mjs /path/to/filmkit/src/ptp/usb-qualify.ts
 ```
 
-The runner compares the first differing command in each phase, refusal, target slot, result, four checks and final slot bytes. It forwards `full` to the initial run and compares the coverage result and totals on every phase. In the full scenario the reference expects 38 passed, one failed and one skipped. The simulated camera deliberately rejects Reala Ace.
+The runner compares the first differing command in each phase, refusal, target slot, result, four checks and final slot bytes. The port’s `ok` flag must match its record, including a `false` verdict for `not_qualified` and a `true` verdict on the final successful restart. It forwards `full` to the initial run and compares the coverage result and totals on every phase. In the full scenario the reference expects 38 passed, one failed and one skipped. The simulated camera deliberately rejects Reala Ace.
 
 - Exit 0 means all nine required core scenarios matched. Read any `diff` lines for optional model, slot-count or full-coverage differences.
 - Exit 1 means at least one core scenario differed. A correct final image of the slots cannot excuse missing safety checks.

@@ -37,8 +37,8 @@ without a shell. It neither downloads adapters nor provides a sandbox.
 
 The runner sends every [published vector](vectors.json), using `raw` verbatim
 where present. It also builds tests for seven and eight looks, the exact 1 MiB
-limit and one extra byte, a UTF-8 BOM and a trailing comma. It checks the declared
-kind, validates the serialized output and compares every value, ignoring object
+limit and one extra byte, a UTF-8 BOM, invalid UTF-8 and a trailing comma.
+It checks the declared kind, validates the serialized output and compares every value, ignoring object
 key order and equivalent numeric spelling. A failure such as
 `round trip changed $.looks[0].exposure.nd` points to the first difference.
 

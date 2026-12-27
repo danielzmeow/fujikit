@@ -382,13 +382,21 @@ const RecipeExchangeV1 = (() => {
     return new Blob([text], { type: 'application/json;charset=utf-8' });
   }
 
-  function build(values) {
+  function build(values, original) {
     const recipe = {};
     for (const key of Object.keys(fields)) {
       const spec = rule(key);
       const value = values[key];
-      if (key === 'kelvin' && values.white_balance !== 'Kelvin') recipe[key] = 0;
-      else if (key === 'kelvin' || spec.minimum !== undefined) {
+      if (key === 'kelvin' && values.white_balance !== 'Kelvin') {
+        // Disabled controls are absent from FormData. An imported non-Kelvin
+        // recipe can still carry a dormant temperature worth preserving.
+        recipe[key] = original && original.white_balance !== 'Kelvin' ? original.kelvin : 0;
+      } else if (key === 'why' && original) {
+        // Textareas normalize CRLF. Preserve untouched text and distinguish
+        // an absent optional note from an explicitly empty one.
+        if (value === '' && !Object.hasOwn(original, key)) continue;
+        recipe[key] = value === original.why?.replace(/\r\n?/g, '\n') ? original.why : value;
+      } else if (key === 'kelvin' || spec.minimum !== undefined) {
         if (typeof value !== 'string' || !/^-?\d+(?:\.[05]0*)?$/.test(value)) throw Error('Enter a valid number for ' + key + '.');
         recipe[key] = Number(value);
       } else recipe[key] = value;

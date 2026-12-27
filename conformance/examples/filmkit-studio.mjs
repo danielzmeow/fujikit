@@ -10,10 +10,11 @@ import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 const reference = new URL('../qualify-usb.trace.json', import.meta.url)
-const required = [
+const successful = [
   'default', 'verified-firmware-recheck', 'monochrome-last-slot', 'd-range-priority-on',
-  'kelvin-last-slot', 'unnamed-last-slot', 'clarity-refused', 'highlight-does-not-stick', 'unplugged-mid-write',
+  'kelvin-last-slot', 'unnamed-last-slot',
 ]
+const unsuccessful = ['clarity-refused', 'highlight-does-not-stick', 'unplugged-mid-write']
 
 const checkNames = ['write', 'readback', 'exact_restore', 'restart_persistence']
 
@@ -43,9 +44,16 @@ function validate(trace) {
           !checkNames.every(key => ['passed', 'failed', 'not_run'].includes(r.checks?.[key]))) throw error
     }
   }
-  for (const name of required) {
-    if (!trace.scenarios.some(s => s.name === name && s.feature === 'core'))
-      throw new Error(`missing required core scenario: ${name}`)
+  for (const name of [...successful, ...unsuccessful]) {
+    const scenario = trace.scenarios.find(s => s.name === name && s.feature === 'core')
+    if (!scenario) throw new Error(`missing required core scenario: ${name}`)
+    // An edited trace cannot turn a required refusal into a successful
+    // qualification, or skip the two restart checks on a good path.
+    const results = successful.includes(name)
+      ? ['passed_current_session', 'restart_pending', 'qualified']
+      : ['not_qualified']
+    if (!isDeepStrictEqual(scenario.phases.map(p => p.outcome.result), results))
+      throw new Error(`unexpected core scenario outcomes: ${name}`)
   }
 }
 
@@ -146,6 +154,10 @@ async function compare(port, s) {
     if (!p.refused) {
       try {
         p.outcome = outcome(last.record)
+        // On the last restart and on failed qualification, no subsequent
+        // phase can expose a contradictory or missing caller-facing verdict.
+        if (last.ok !== (p.outcome.result !== 'not_qualified'))
+          problems.push(`${label}: port ok flag disagrees with ${p.outcome.result}`)
       } catch {
         problems.push(`${label}: malformed port record`)
       }

@@ -25,6 +25,20 @@ test('zero and Off count as real losses, mutation is validated', () => {
   assert.throws(() => encode(doc));
 });
 
+test('packing or downgrading cannot silently erase extras during serialization', () => {
+  const hidden = Object.defineProperty({}, 'mono_wc', { value: 1 });
+  for (const extras of [
+    new Map([['mono_wc', 1]]), new Set(['mono_wc']), hidden,
+    { mono_wc: undefined }, { mono_wc: () => 1 }, { [Symbol('mono_wc')]: 1 },
+    { mono_wc: 1, toJSON() { return {}; } },
+  ]) {
+    assert.throws(() => pack(base.recipe, extras));
+    assert.throws(() => downgrade({ ...base, extras }));
+  }
+  const extras = Object.assign(Object.create(null), { mono_wc: 0 });
+  assert.deepEqual(pack(base.recipe, extras).extras, { mono_wc: 0 });
+});
+
 test('verify exported bytes and fields independently of adapter verdict', () => {
   const response = text => [process.execPath, '-e',
     "require('node:fs').readFileSync(0); process.stdout.write(" + JSON.stringify('archive\n' + text) + ")"];

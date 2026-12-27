@@ -2,9 +2,10 @@
 import { readFileSync } from 'node:fs';
 import exchange from '../../site/recipes/exchange.js';
 
-const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(0));
-let result;
+const bytes = readFileSync(0);
+let text, result;
 try {
+  text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   result = exchange.validate(text);
 } catch {
   process.stdout.write('reject\n');

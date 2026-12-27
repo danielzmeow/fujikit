@@ -12,6 +12,10 @@ export function cases() {
   const recipe = suite.vectors.find(v => v.kind === 'recipe' && v.valid).document;
   const looks = Array.from({ length: 8 }, (_, i) => ({ ...recipe, name: '朝 ' + (i + 1) }));
   const text = JSON.stringify(looks[0]);
+  // Corrupt a byte *inside* the name. A decoder that silently substitutes
+  // U+FFFD would otherwise produce a perfectly valid recipe.
+  const malformed = Buffer.from(text);
+  malformed[malformed.indexOf('朝')] = 0xff;
   const limit = text + ' '.repeat(maxBytes - Buffer.byteLength(text));
   return [
     ...suite.vectors,
@@ -19,6 +23,7 @@ export function cases() {
     { id: 'eight-looks', document: looks, valid: false },
     { id: 'exact-byte-limit', raw: limit, valid: true, kind: 'recipe' },
     { id: 'over-byte-limit', raw: limit + ' ', valid: false },
+    { id: 'bad-utf8', raw: malformed, valid: false },
     { id: 'utf8-bom', raw: '\uFEFF' + text, valid: false },
     { id: 'trailing-comma', raw: text.slice(0, -1) + ',}', valid: false },
   ];
