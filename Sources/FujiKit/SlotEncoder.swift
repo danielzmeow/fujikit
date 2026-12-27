@@ -39,6 +39,7 @@ public enum SlotEncoder {
     /// props our writer never sends. Conditional props (D193/D194, D19C, D19F) are omitted when not applicable.
     /// Unknown fields take the base slot's bytes, then FilmKit's observed defaults.
     public static func presetProps(_ v: PresetValues, base: [RawProp] = []) -> [PropWrite] {
+        guard v.isEncodable else { return [] }
         var baseMap: [UInt16: Data] = [:]
         for p in base { baseMap[p.id] = p.bytes } // later entries win, like `new Map(...)`
         func make(_ id: UInt16, _ computed: Data? = nil) -> PropWrite {
@@ -95,6 +96,7 @@ public enum SlotEncoder {
         writes(for: PresetValues(recipe: recipe), base: base, model: model)
     }
     public static func writes(for values: PresetValues, base: [RawProp] = []) -> [PropWrite] {
+        guard values.isEncodable else { return [] }
         var encoded: [UInt16: Data] = [:]
         for p in presetProps(values, base: base) { encoded[p.propID] = p.bytes }
         encoded[FujiProp.dRangePriority] = PTPPack.u16(0)
@@ -113,7 +115,8 @@ public enum SlotEncoder {
     /// then the slot props. This is exactly what the golden vectors record. `name` is written as given; use
     /// `recipe.slotName` for the camera-safe form.
     public static func plan(slot: Int, name: String, values: PresetValues, base: [RawProp] = []) -> [PropWrite] {
-        [PropWrite(propID: FujiProp.slot, bytes: PTPPack.u16(slot)), PropWrite(propID: FujiProp.name, bytes: PTPPack.string(name))]
+        guard values.isEncodable, (1...7).contains(slot), name.utf16.count < 255, !name.utf8.contains(0) else { return [] }
+        return [PropWrite(propID: FujiProp.slot, bytes: PTPPack.u16(slot)), PropWrite(propID: FujiProp.name, bytes: PTPPack.string(name))]
             + writes(for: values, base: base)
     }
 

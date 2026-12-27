@@ -110,6 +110,7 @@ actor FakePTPCamera: PTPTransport {
     /// Throw a disconnect on the Nth SetDevicePropValue (1-based).
     var disconnectOnWrite: Int?
     var settingsFile = Data()
+    var missingSettingsReply: UInt16?
     /// GetDevicePropValue answers these bytes instead of what's stored (e.g. grain Off reading back as 7).
     var readBackOverride: [UInt16: Data] = [:]
     /// Selects and name read-backs are appended here as they happen.
@@ -225,7 +226,7 @@ actor FakePTPCamera: PTPTransport {
         case PTP.Op.getObject:
             return PTPResult(code: PTP.Response.ok, data: settingsFile)
         case PTP.Op.sendObjectInfo, PTP.Op.sendObject:
-            return PTPResult(code: PTP.Response.ok)
+            return PTPResult(code: PTP.Response.ok, responseMissing: missingSettingsReply == op)
         default:
             return PTPResult(code: PTP.Response.operationNotSupported)
         }

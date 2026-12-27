@@ -10,9 +10,12 @@ enum BLEBackupPayload {
     /// Trust both representations together. `checksumOK` alone is caller-editable metadata.
     static func validate(_ backup: FujiBLEFlows.SettingsBackup) throws {
         let header = SettingsFileHeader(backup.data)
-        guard backup.checksumOK == true, backup.expectedSum == byteSum16(backup.wireData),
-              backup.computedSum == byteSum16(backup.wireData), !backup.wireData.isEmpty,
-              header.magicOK, header.lengthConsistent, !header.model.isEmpty, !header.serial.isEmpty else {
+        guard backup.checksumOK == true, (1...maximumSize).contains(backup.wireData.count),
+              backup.expectedSum == byteSum16(backup.wireData), backup.expectedSum == backup.computedSum,
+              backup.reportedSize.map({ $0 == backup.data.count }) ?? true,
+              header == backup.header, header.magicOK, header.lengthConsistent, header.payloadStart >= 0xA8,
+              header.payloadLength > 0, !header.model.isEmpty, !header.serial.isEmpty,
+              backup.compressed || backup.data == backup.wireData else {
             throw FujiBLEError.transfer("Fresh backup failed integrity checks. No restore request was sent.")
         }
         let decoded = try decode(backup.wireData, reportedSize: backup.reportedSize)
@@ -21,14 +24,20 @@ enum BLEBackupPayload {
         }
     }
 
+    /// Verify the candidate against the actual fresh header, including file layout.
+    /// Two empty serials or a matching model with a different format cannot authorize a restore.
+    static func validateRestore(_ data: Data, matching backup: FujiBLEFlows.SettingsBackup) throws {
+        try validate(backup)
+        guard data.count == backup.data.count, SettingsFileHeader(data) == backup.header,
+              data.prefix(0x54) == backup.data.prefix(0x54) else {
+            throw FujiBLEError.transfer("Restore requires the same camera and settings layout as the fresh backup. Nothing was uploaded.")
+        }
+    }
+
     /// Preserve the camera's transport: exact original bytes for unchanged settings, or a round-trip-checked
     /// zlib stream for edits on a compressed camera. It does not establish camera acceptance of the edited file.
     static func encode(_ data: Data, matching backup: FujiBLEFlows.SettingsBackup) throws -> Data {
-        try validate(backup)
-        guard data.count == backup.data.count, BackupIdentity(data).isSameCamera(as: BackupIdentity(backup.data)),
-              SettingsFileHeader(data).lengthConsistent else {
-            throw FujiBLEError.transfer("The edited settings do not match the fresh backup's camera and size. Nothing was uploaded.")
-        }
+        try validateRestore(data, matching: backup)
         if data == backup.data { return backup.wireData }
         guard backup.compressed else { return data }
         return try compress(data, matchingHeader: backup.wireData.prefix(2))

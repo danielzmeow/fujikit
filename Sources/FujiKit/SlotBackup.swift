@@ -48,7 +48,9 @@ public struct SlotSnapshot: Codable, Equatable, Hashable, Sendable {
         let ids = Set(raw.map(\.id))
         guard !raw.isEmpty, ids.count == props.count,
               raw.allSatisfy({ FujiProp.slotBlock.contains($0.id) && $0.bytes.count == 2 }) else { return false }
-        let required = SlotEncoder.writes(for: PresetValues(props: raw), base: raw, model: model)
+        let values = PresetValues(props: raw)
+        guard values.isEncodable else { return false }
+        let required = SlotEncoder.writes(for: values, base: raw, model: model)
         return required.allSatisfy { ids.contains($0.propID) }
     }
 

@@ -856,8 +856,7 @@ public enum LiveExposure {
 
     /// f-number → 5007 wire (f/2 → 200).
     public static func aperture(_ f: Double) throws -> Data {
-        let v = Int((f * 100).rounded())
-        guard v >= 0x5A, v <= 0xFFFF else { throw LiveCodecError.outOfRange("f/\(f)") }
+        guard let v = Int(exactly: (f * 100).rounded()), (0x5A...0xFFFF).contains(v) else { throw LiveCodecError.outOfRange("f/\(f)") }
         return PTPPack.u16(v)
     }
 

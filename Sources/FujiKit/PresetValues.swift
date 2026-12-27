@@ -31,6 +31,16 @@ public struct PresetValues: Equatable, Sendable {
 
     public init() {}
 
+    /// Presets are also constructed directly by SDK clients. Reject values that
+    /// cannot survive conversion to the 16-bit fields before building any plan.
+    var isEncodable: Bool {
+        let tones = [monoWC, monoMG, highlightTone, shadowTone, color, sharpness, clarity]
+        return tones.allSatisfy { Int16(exactly: ($0 * 10 + 0.5).rounded(.down)) != nil }
+            && [colorChrome, colorChromeFxBlue, smoothSkin].allSatisfy { (0..<65535).contains($0) }
+            && [wbShiftR, wbShiftB].allSatisfy { Int16(exactly: $0) != nil }
+            && [filmSimulation, whiteBalance, wbColorTemp].allSatisfy { UInt16(exactly: $0) != nil }
+    }
+
     public var isMonochrome: Bool { FujiFilmSim.monochromeCodes.contains(filmSimulation) }
 
     /// recipe.ts `recipeToPresetValues`.

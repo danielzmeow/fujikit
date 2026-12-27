@@ -193,6 +193,10 @@ public enum FujiBLEFlows {
         chunkTimeout: Duration = .seconds(20), log: @Sendable (String) -> Void = { _ in },
         progress: @Sendable (Int) -> Void = { _ in }
     ) async throws -> SettingsBackup {
+        try Task.checkCancellation()
+        guard (1...UInt32(FujiBLE.maxChunkPayload)).contains(partialSize) else {
+            throw FujiBLEError.framing("Invalid backup chunk size. No request was sent.")
+        }
         for needed in [FujiBLE.backupRequest, FujiBLE.backupState, FujiBLE.filePartialData, FujiBLE.fileTransactionState] {
             guard await gatt.has(needed) else {
                 throw FujiBLEError.unsupported("This camera doesn't offer the Bluetooth settings backup (no \(needed)).")
@@ -216,6 +220,7 @@ public enum FujiBLEFlows {
             try await gatt.write(FujiBLE.filePartialSize, PTPPack.u32(partialSize))
             try await gatt.write(FujiBLE.fileTransferIndex, PTPPack.u32(0))
             while true {
+                try Task.checkCancellation()
                 guard let value = await gatt.nextValue(FujiBLE.fileTransactionState, timeout: chunkTimeout) else {
                     if !(await gatt.isLinkUp) {
                         throw FujiBLEError.disconnected("after \(asm.data.count) bytes")
@@ -228,10 +233,16 @@ public enum FujiBLEFlows {
                 switch st.state {
                 case 1, 2:
                     let raw = try await gatt.read(FujiBLE.filePartialData)
+                    let previous = asm.seqs.last
                     let chunk = try asm.add(raw)
+                    // A byte sum alone cannot distinguish reordered chunks.
+                    if !chunk.isLast, let previous, chunk.seq != previous &+ 1 {
+                        throw FujiBLEError.framing("Out-of-order backup chunk after sequence \(previous).")
+                    }
                     log("backup chunk seq \(chunk.seq), payload \(chunk.length), total \(asm.data.count) wire bytes")
                     progress(asm.data.count)
                 case 3:
+                    guard !asm.data.isEmpty else { throw FujiBLEError.transfer("The camera returned an empty backup.") }
                     if asm.checksumOK == false {
                         log("backup rejected: \(asm.seqReport); \(asm.data.count) wire bytes")
                         throw FujiBLEError.checksum(expected: asm.expectedSum ?? 0, got: asm.sum16)

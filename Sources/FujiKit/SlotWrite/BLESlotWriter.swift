@@ -287,7 +287,7 @@ public enum BLESlotWriter {
             if await camera.isLinkUp {
                 try? await Task.sleep(for: timing.betweenSteps)
                 if let check = try? await FujiBLEFlows.backupSettings(camera, stateTimeout: timing.stateTimeout, chunkTimeout: timing.chunkTimeout,
-                    log: log.add, progress: { onStep(.verifying(bytes: $0)) }), check.checksumOK == true {
+                    log: log.add, progress: { onStep(.verifying(bytes: $0)) }), (try? BLEBackupPayload.validate(check)) != nil {
                     confirm = check.data
                 }
                 if let confirm { log.add(sameSlots(confirm, b0.data) ? "confirmed: the camera's slots are as before" : "WARNING: the camera's slots changed after a failed upload") }
@@ -307,7 +307,14 @@ public enum BLESlotWriter {
         do {
             b1 = try await backupAgain(camera, timing: timing, log: log, onStep: onStep)
         } catch {
-            throw WriteError.camera("The looks were sent, but the camera couldn't be read back to check them (\(error)). Your old settings are saved on the phone: turn the camera off and on, then check again, or tap Put my old looks back.")
+            // The upload already completed. Preserve the recovery copy and
+            // report uncertain state, never use invalid bytes as a merge base.
+            log.add("Read-back failed. Automatic recovery refused. \(error)")
+            let reason = "The looks were sent but could not be verified. Keep the backup and inspect the camera before trying again."
+            onStep(.done)
+            return Outcome(result: .notVerified, model: model, firmware: firmware, backup: b0.data, written: written,
+                           after: nil, verdicts: placements.map { SlotReport(slot: $0.slot, name: $0.recipe.slotName, verdict: .failed(reason: reason)) },
+                           lines: log.lines)
         }
         let judgement = judge(placements, sent: patch.file, before: original, after: b1.data, log: log, exact: experimental)
         switch judgement.result {
@@ -370,6 +377,10 @@ public enum BLESlotWriter {
         expectedIdentity: BackupIdentity? = nil, timing: Timing = .real,
         onStep: @escaping @Sendable (Step) -> Void = { _ in }
     ) async throws -> Outcome {
+        let slots = placements.map(\.slot)
+        guard !slots.isEmpty, Set(slots).count == slots.count, slots.allSatisfy({ (1...7).contains($0) }) else {
+            throw WriteError.refusedLooks(["Choose distinct slots from C1 to C7 to verify."])
+        }
         let log = LineLog()
         defer { camera.disconnect() }
         let (model, firmware) = try await connectAndCheck(camera, timing: timing, log: log, onStep: onStep)
@@ -380,7 +391,7 @@ public enum BLESlotWriter {
         do { file = try FujiSettingsFile(b.data) } catch {
             throw WriteError.unsupportedCamera("This camera's settings file isn't the layout FujiKit knows (\(error)).")
         }
-        guard b.checksumOK == true else { throw WriteError.backupFailed("The verification backup arrived damaged. Nothing is marked verified.") }
+        try validateFreshBackup(b, reportedModel: model)
         if let expectedIdentity, !expectedIdentity.isSameCamera(as: BackupIdentity(b.data)) {
             throw WriteError.differentCamera("The verification backup is not from the paired camera intended for this write. Nothing is marked verified.")
         }
@@ -548,7 +559,7 @@ public enum BLESlotWriter {
             if await camera.isLinkUp {
                 try? await Task.sleep(for: timing.betweenSteps)
                 if let check = try? await FujiBLEFlows.backupSettings(camera, stateTimeout: timing.stateTimeout, chunkTimeout: timing.chunkTimeout,
-                    log: log.add, progress: { onStep(.verifying(bytes: $0)) }), check.checksumOK == true {
+                    log: log.add, progress: { onStep(.verifying(bytes: $0)) }), (try? BLEBackupPayload.validate(check)) != nil {
                     confirm = check.data
                 }
             }
@@ -731,6 +742,9 @@ public enum BLESlotWriter {
     public static func verdict(_ p: FujiSettingsFile.LookPlacement, in file: FujiSettingsFile) -> SlotReport {
         let mm = file.mismatches(slot: p.slot, against: p.recipe)
         let name = p.recipe.slotName
+        guard (1...7).contains(p.slot) else {
+            return SlotReport(slot: p.slot, name: name, verdict: .failed(reason: "Choose a slot from C1 to C7."))
+        }
         if mm.isEmpty { return SlotReport(slot: p.slot, name: name, verdict: .confirmed) }
         if file.name(slot: p.slot) != name {
             return SlotReport(slot: p.slot, name: name, verdict: .failed(reason: "C\(p.slot) holds \"\(file.name(slot: p.slot))\", not this look"))
@@ -820,17 +834,21 @@ public enum BLESlotWriter {
                 try await camera.connect(pairing: false, timeout: .seconds(30))
                 try? await Task.sleep(for: timing.settleAfterConnect)
             }
+            let b: FujiBLEFlows.SettingsBackup
             do {
-                let b = try await FujiBLEFlows.backupSettings(camera, stateTimeout: timing.stateTimeout, chunkTimeout: timing.chunkTimeout,
-                                                              log: log.add, progress: { onStep(.verifying(bytes: $0)) })
-                guard b.checksumOK == true else { throw FujiBLEError.transfer("the read-back arrived damaged") }
-                return b
+                b = try await FujiBLEFlows.backupSettings(camera, stateTimeout: timing.stateTimeout, chunkTimeout: timing.chunkTimeout,
+                                                          log: log.add, progress: { onStep(.verifying(bytes: $0)) })
             } catch {
                 log.add("read-back attempt \(attempt) failed: \(error)")
-                if attempt == 2 { throw error }
+                if attempt == 2 || Task.isCancelled { throw error }
                 camera.disconnect()
                 try? await Task.sleep(for: timing.betweenSteps)
+                continue
             }
+            // Receiving an invalid file is distinct from losing the connection.
+            // A second download must not conceal that first observation.
+            try BLEBackupPayload.validate(b)
+            return b
         }
         throw FujiBLEError.unexpected("unreachable")
     }
@@ -906,9 +924,9 @@ public enum BLESlotWriter {
     /// C1–C7 (and their preambles) byte-identical.
     static func sameSlots(_ a: Data, _ b: Data) -> Bool {
         guard a.count == b.count, BackupIdentity(a).isSameCamera(as: BackupIdentity(b)),
-              let fa = try? FujiSettingsFile(a), (try? FujiSettingsFile(b)) != nil else { return false }
+              let fa = try? FujiSettingsFile(a), let fb = try? FujiSettingsFile(b) else { return false }
         let r = fa.slotRegion(1).lowerBound..<a.count
-        return a[r] == b[r]
+        return fa.bytes[r] == fb.bytes[r]
     }
 
     private static func matchesReadback(_ data: Data, expected: Data, exact: Bool) -> Bool {

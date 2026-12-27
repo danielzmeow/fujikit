@@ -267,18 +267,20 @@ public final class FujiBluetoothLink: NSObject, FujiBLECamera, CBCentralManagerD
         onSafetyBackup: @Sendable (Data) throws -> Void = { _ in }, progress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }
     ) async throws -> FujiBLEFlows.RestoreResult {
         guard experimental, profile.map(\.hasRequest) ?? true else { throw FujiBLEFlows.restoreUnsupported }
+        try profile?.validate()
         let header = SettingsFileHeader(file)
-        guard header.magicOK else { throw FujiBLEError.unsupported("Not a FUJIFILMX-BACKUP file; refusing to send it.") }
+        guard file.count <= BLEBackupPayload.maximumSize, header.magicOK, header.lengthConsistent,
+              header.payloadStart >= 0xA8, header.payloadLength > 0, !header.model.isEmpty, !header.serial.isEmpty else {
+            throw FujiBLEError.unsupported("A complete FUJIFILMX-BACKUP file with camera identity is required.")
+        }
         if !(await isLinkUp) { try await connect() }
         defer { disconnect() }
         log("safety backup over this link before any restore write")
         let safety = try await FujiBLEFlows.backupSettings(self, log: log)
+        try BLEBackupPayload.validateRestore(file, matching: safety)
         try onSafetyBackup(safety.data)
         guard !safety.compressed else {
             throw FujiBLEError.unsupported("This camera transfers compressed settings. The experimental restore must preserve and validate that wire format before uploading; no restore request was sent.")
-        }
-        guard safety.header.model == header.model, safety.header.serial == header.serial else {
-            throw FujiBLEError.unsupported("The file is from \(header.model) \(header.serial) but this camera is \(safety.header.model) \(safety.header.serial). Restore only a backup from this same camera.")
         }
         try await Task.sleep(for: .milliseconds(1500))
         var result = if let profile {
@@ -288,7 +290,8 @@ public final class FujiBluetoothLink: NSObject, FujiBLECamera, CBCentralManagerD
         }
         if verifyAfter, await isLinkUp {
             try? await Task.sleep(for: .milliseconds(1500))
-            if let again = try? await FujiBLEFlows.backupSettings(self, log: log) {
+            if let again = try? await FujiBLEFlows.backupSettings(self, log: log),
+               (try? BLEBackupPayload.validate(again)) != nil {
                 result.verifiedIdentical = again.data == file
                 log(again.data == file ? "post-restore check: the camera serves exactly the file we sent"
                     : "post-restore check: the camera's file differs from what we sent (counters are expected; slots are not)")

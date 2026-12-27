@@ -1,32 +1,38 @@
-# Camera & Photo Safety Architecture
+# Camera and photo safety
 
-Writing to a camera over reverse-engineered protocols carries real risk if a library cuts corners. FujiKit enforces safety boundaries in the Swift type system and runtime guards rather than relying on documentation warnings.
+Choose the API by the recovery guarantee you need. If you are building a slot editor, start with the [SDK starter](../examples/SDKStarter/README.md). Its rehearsal uses a simulated camera and exercises both the write and undo paths.
 
-## 1. Photos Are Strictly Read-Only (`ReadOnlyPTP`)
+## Custom slots
 
-Every USB and Wi-Fi photo import transport wraps its underlying PTP connection in [`ReadOnlyPTP.swift`](../Sources/FujiKit/Import/ReadOnlyPTP.swift):
+| Entry point | What happens before a change | What the caller keeps |
+| --- | --- | --- |
+| `fuji load`, `write-test`, `rename`, `restore` | Reads the available bank, checks that each target has a usable undo, and saves the current settings to a new private file. | The CLI prints the path. Keep this file through the power-cycle check. |
+| `CameraLink.load(placements:protectedSlots:onBackup:onSlot:)` and `restore(_:protectedSlots:onBackup:)` | Reads the target slots and invokes the throwing backup callback. Save and verify the backup there. Throwing stops the operation before the first content write. | Your app owns the durable copy. The callback receives the **targets only**. |
+| `CameraLink.load(looks:)` | Starts at C1 and captures the targets in memory. | The returned report and the link's last backup are in memory. An app crash can lose them. |
+| `FujiCamera.writeSlot`, `renameSlot`, `restore`, `writeProp` | Low-level protocol operations. The app must arrange consent, compatibility checks, backup and recovery. | No automatic undo file. Raw property access also bypasses the recipe writer. |
+| Browser developer preview | See the [browser guide](../browser/README.md) for session, backup and device restrictions. | The simulator is useful for integration tests. It cannot establish hardware support. |
 
-- Only an explicit allowlist of read opcodes (`GetDeviceInfo`, `GetStorageIDs`, `GetObjectHandles`, `GetObjectInfo`, `GetObject`, `GetPartialObject`, `GetThumb`, property reads, and gallery session switches `D226`, `D227`, `D22E`, `DF01`, `DF28`) can cross the wire.
-- `DeleteObject`, `FormatStore`, `SendObject`, `SendObjectInfo`, `MoveObject`, `CopyObject`, and any unknown write opcode throw **before a single byte is transmitted**.
-- Local imports in [`ImportLibrary.swift`](../Sources/FujiKit/Import/ImportLibrary.swift) never overwrite existing files (`DSCF0001_2.JPG`) and quarantine corrupt partial downloads rather than silently replacing them.
+For the native checked load and restore paths, FujiKit compares the selected target with the fresh backup again just before changing it. A stale target stops the operation. Slot writes check the D18C edit cursor before each content change. The camera has no atomic transaction across slots. If C2 fails, C1 may already have changed.
 
-## 2. Mandatory Fresh Backup Before Any Slot Write
+Read the per-slot verdicts. A refusal, a value that did not stick, and a disconnect need different recovery. Slot verification accounts for equivalent Grain Off values (1, 6 and 7). Protecting a slot rejects it as a target. For a full-bank comparison, explicitly read the bank before and after the operation as the [starter](../examples/SDKStarter/README.md) does. A readback in the current session cannot establish persistence across a restart.
 
-Before writing any custom slot (`C1`–`C7`), `FujiCamera` reads all seven slots and persists a backup:
+After an interruption, keep the original undo file, reconnect to the same camera and firmware, and inspect its current values. Restore only the intended slots. Avoid retrying a whole batch blindly.
 
-- If reading any slot fails, the write aborts before touching the camera.
-- Protected slots configured by the caller are rejected before connecting.
-- After writing a target slot, every written property is read back and compared byte-for-byte (with the documented `Grain Off` hardware exception where writing `1` reads back `6` or `7`).
-- Protected slots are re-read afterward to confirm zero unintended mutation.
+## Imports and RAW conversion
 
-## 3. Byte-Level `RestoreGuard` for `.dat` Settings Files
+[ReadOnlyPTP](../Sources/FujiKit/Import/ReadOnlyPTP.swift) limits PTP photo imports to reads and allowlisted gallery session controls. It blocks camera-side deletion, formatting, uploads and unknown writes. [ImportLibrary](../Sources/FujiKit/Import/ImportLibrary.swift) stages downloads locally. A dry run leaves the library and its manifest unchanged. A partial transfer is never an original.
 
-Full settings-file restores (`FUJIFILMX-BACKUP`) replace every setting on the camera. To prevent silent clobbering or corruption, [`RestoreGuard.swift`](../Sources/FujiKit/SlotWrite/RestoreGuard.swift) enforces:
+RAW conversion is a separate, write-capable session. The camera accepts a RAF and creates a temporary result. For app exports, use `FujiRawConverter.render` with `beforeCleanup` and throw if saving fails. The plain in-memory overload can clean up the temporary camera object before your app saves the returned data.
 
-- **Same camera only:** Header magic (`FUJIFILMX-BACKUP`), version (`0100`), model, firmware layout, and body identity must match a fresh backup taken on the same session.
-- **Exact byte diffing:** Every byte outside the chosen slot record(s) and the 16-bit checksum at `0x108` must be identical to the fresh backup, or the upload is refused before anything is sent.
-- **Production BLE gate:** `BLESlotWriter.wirelessWritesValidated` remains `false` until modified Bluetooth settings-file writes pass full power-cycle persistence and recovery verification on hardware. Experimental single-slot lab trials require explicit opt-in flags (`--lab-single-slot-trial --i-understand-this-is-experimental`).
+`fuji rawconv` saves and checks each kept image before requesting cleanup. It refuses to replace existing output. Use a new output directory for each run. Timing repeats are discarded unless you specify `--keep-repeats`. An ambiguous trigger, a timeout or an unconfirmed deletion requires inspection before starting another job. Follow the power-cycle instructions if the converter reports a wedge.
 
-## 4. Refusal of High-Risk BLE Characteristics
+## Whole-camera settings
 
-[`FujiBLE.swift`](../Sources/FujiKit/BLE/FujiBLE.swift) and [`ReadOnlyGATT.swift`](../Sources/FujiKit/BLE/ReadOnlyGATT.swift) refuse writes to firmware update, power control, movie record, log transfer, and proprietary app-identity (`8b5ecf55-…`) characteristics. FujiKit always identifies itself honestly via the standard client name characteristic.
+A `.dat` restore can replace **every setting**. Keep an independent original from the same camera. A header check cannot prove that all settings, the internal checksum or the source camera are correct.
+
+- [RestoreGuard](../Sources/FujiKit/SlotWrite/RestoreGuard.swift) limits the Bluetooth slot patch and undo paths to the selected records and the two checksum bytes. Production wireless slot writes remain disabled pending hardware validation.
+- Experimental Bluetooth full restore verifies the wire transfer, decoded backup and matching header. It can change settings outside the slot records. Treat missing or malformed readback as unverified.
+- `fuji settings-put` checks the file structure and connected model and requires explicit opt-in. It does not fetch another backup first. The camera can require this upload to be the first operation after a power cycle. The settings identity field can vary with firmware, so a model match alone cannot identify the body. See [the settings file map](SETTINGS-FILE-MAP.md) and [hardware observations](FUJIFILM-PROTOCOL.md).
+- [ReadOnlyGATT](../Sources/FujiKit/BLE/ReadOnlyGATT.swift) allows Camera Check to pair, request a backup and start image viewing. It refuses restore, firmware update, power and shooting requests.
+
+Backups can contain camera identifiers, personal settings and filenames. Keep them private. For an issue report, share a minimal simulated case or a redacted summary.

@@ -88,6 +88,13 @@ enum LiveCLI {
     static func run(_ argv: [String]) async throws {
         let a = Args(argv)
         if a.flags.contains("--help") || a.flags.contains("-h") { print(usage); return }
+        if a.command == "look-live" || a.command == "look-restore" {
+            let allowed: Set<String> = a.command == "look-live"
+                ? ["--dry-run", "--rehearse", "--only", "--snapshot"]
+                : ["--dry-run", "--rehearse"]
+            try CLI.rejectUnknownFlags(CLI.Options(argv), allowed: allowed)
+            guard a.positional.count == 1 else { throw CameraError.invalid("Pass exactly one input file.") }
+        }
         switch a.command {
         case "props": try await props(a, argv)
         case "look-live": try await lookLive(a, argv)
@@ -130,8 +137,7 @@ enum LiveCLI {
             print("values (\(read.values.count) read, \(read.refused.count) refused, \(read.failed.count) failed, \(CLI.ms(since: t))):")
             LiveProbe.valueLines(read, advertised: Set(info.properties), serial: info.serialNumber).forEach { print($0) }
             if let path = a.values["--json"] {
-                try CLI.makeParent(path)
-                try snapshot.jsonData().write(to: URL(fileURLWithPath: path))
+                try savePrivateDurable(snapshot.jsonData(), to: path)
                 print("saved \(path) (usable as a look-restore snapshot)")
             }
             print("read-only: only GetDeviceInfo and GetDevicePropValue were sent; nothing on the camera changed.")
@@ -143,6 +149,7 @@ enum LiveCLI {
     static func lookLive(_ a: Args, _ argv: [String]) async throws {
         guard let file = a.positional.first else { throw CameraError.invalid("look-live needs a recipe .json\n\n\(usage)") }
         let recipe = try Recipe.single(from: Data(contentsOf: URL(fileURLWithPath: file)), pathLabel: file)
+        try recipe.validate()
         let only = try a.values["--only"].map(LiveLook.codes(forOnly:))
         let plan = LiveLook.plan(for: recipe, only: only)
         guard !plan.isEmpty else { throw CameraError.invalid("nothing to write: --only matched none of this look's codes") }
@@ -161,11 +168,10 @@ enum LiveCLI {
         guard !FileManager.default.fileExists(atPath: snapPath) else {
             throw CameraError.invalid("\(snapPath) exists; refusing to overwrite an undo file (pick another --snapshot)")
         }
-        try CLI.makeParent(snapPath)
         try await CLI.withCamera(CLI.Options(argv), transport: rehearsal) { cam in
             let t = ContinuousClock.now
             let report = try await cam.applyLive(plan) { snap in
-                try snap.jsonData().write(to: URL(fileURLWithPath: snapPath))
+                try savePrivateDurable(snap.jsonData(), to: snapPath)
                 print("snapshot of the live look saved BEFORE writing: \(snapPath)")
             }
             if let auto = report.autoUpdate {
@@ -250,12 +256,11 @@ enum LiveCLI {
 
     /// Write beside the target, read it back from disk, check, then move into place.
     static func writeChecked(_ r: FujiSettingsFile.PatchResult, original: FujiSettingsFile, to out: String) throws {
-        let partial = out + ".partial"
-        try CLI.makeParent(out)
-        try r.file.data.write(to: URL(fileURLWithPath: partial))
+        let partial = out + ".\(UUID().uuidString).partial"
+        try savePrivateDurable(r.file.data, to: partial)
+        defer { try? FileManager.default.removeItem(atPath: partial) }
         let problems = FujiSettingsFile.roundTripProblems(original: original, written: try Data(contentsOf: URL(fileURLWithPath: partial)), result: r)
         guard problems.isEmpty else {
-            try? FileManager.default.removeItem(atPath: partial)   // our own temp file
             throw CameraError.invalid("round-trip check failed, nothing written: " + problems.joined(separator: "; "))
         }
         try FileManager.default.moveItem(atPath: partial, toPath: out)

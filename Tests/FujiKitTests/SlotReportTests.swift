@@ -43,7 +43,7 @@ struct SlotReportTests {
         // All snapshots precede writes; each verdict still arrives before the next slot starts.
         var expected: [String] = []
         for s in 1...4 { expected += ["select \(s)", "readname \(s)"] }
-        for s in 1...4 { expected += ["select \(s)", "readname \(s)", "report \(s)"] }
+        for s in 1...4 { expected += ["select \(s)", "readname \(s)", "readname \(s)", "report \(s)"] }
         #expect(events.all == expected)
     }
 
@@ -109,7 +109,7 @@ struct SlotReportTests {
         await #expect(throws: CameraError.disconnected("camera unplugged")) {
             try await link.load(looks: looks, onSlot: { sink.add($0) })
         }
-        #expect(sink.reports.map(\.slot) == [1, 2])
+        try #require(sink.reports.map(\.slot) == [1, 2])
         #expect(sink.reports[0].isConfirmed)
         #expect(sink.reports[1].verdict == .failed(reason: CameraError.disconnected("camera unplugged").reason))
         #expect(sink.reports[1].name == looks[1].slotName && sink.reports[1].detail == nil)

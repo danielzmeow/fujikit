@@ -118,7 +118,7 @@ struct WriterTests {
         let reads = await fake.reads
         #expect(reads.first == FujiProp.slot)
         #expect(reads.dropFirst().first == FujiProp.name)
-        #expect(Array(reads.dropFirst(2)) == Array(FujiProp.slotBlock))
+        #expect(Array(reads.dropFirst(2)) == Array(FujiProp.slotBlock) + [FujiProp.slot])
         #expect(!reads.contains(FujiProp.liveImageSize))
         #expect(snap.name == "Seeded")
         #expect(snap.recipe == .testLook(name: "Seeded"))
@@ -274,11 +274,23 @@ struct WriterTests {
     func settingsFile() async throws {
         var file = Data("FUJIFILMX-BACKUP".utf8) + Data("0100".utf8)
         file += Data(count: 33_404 - file.count)
+        file.replaceSubrange(0x14..<0x1A, with: "X100VI".utf8)
+        file.replaceSubrange(0x34..<0x3C, with: "TEST0001".utf8)
+        file.replaceSubrange(0x98..<0x9C, with: PTPPack.u32(0xA8))
+        file.replaceSubrange(0xA0..<0xA4, with: PTPPack.u32(UInt32(file.count - 0xA8)))
         let fake = FakePTPCamera()
         await fake.configure { [file] in $0.settingsFile = file }
         let cam = try await connected(fake)
         #expect(try await cam.getSettingsFile() == file)
 
+        var bad = file
+        bad[0x14] = 0x59 // different camera model
+        await #expect(throws: CameraError.self) { try await cam.putSettingsFile(bad) }
+        bad = file
+        bad.replaceSubrange(0x98..<0x9C, with: PTPPack.u32(0))
+        bad.replaceSubrange(0xA0..<0xA4, with: PTPPack.u32(UInt32(file.count)))
+        await #expect(throws: CameraError.self) { try await cam.putSettingsFile(bad) }
+        await #expect(throws: CameraError.self) { try await cam.putSettingsFile(file.dropLast()) }
         try await cam.putSettingsFile(file)
         let sent = await fake.commands.filter { $0.op == PTP.Op.sendObjectInfo || $0.op == PTP.Op.sendObject }
         #expect(sent.map(\.op) == [PTP.Op.sendObjectInfo, PTP.Op.sendObject])
@@ -289,6 +301,12 @@ struct WriterTests {
         #expect([UInt8](oi[8..<12]) == [0x7C, 0x82, 0x00, 0x00], "CompressedSize = 33404")
         #expect(oi[12...].allSatisfy { $0 == 0 })
         #expect(sent[1].params.isEmpty && sent[1].dataOut == file)
+        await fake.configure { $0.missingSettingsReply = PTP.Op.sendObjectInfo }
+        await #expect(throws: CameraError.self) { try await cam.putSettingsFile(file) }
+        #expect(await fake.commands.filter { $0.op == PTP.Op.sendObject }.count == 1)
+        await fake.configure { $0.missingSettingsReply = PTP.Op.sendObject }
+        await #expect(throws: CameraError.self) { try await cam.putSettingsFile(file) }
+        #expect(await fake.commands.filter { $0.op == PTP.Op.sendObject }.count == 2)
 
         await #expect(throws: CameraError.invalid("Not a FUJIFILMX-BACKUP file")) { try await cam.putSettingsFile(Data(count: 100)) }
     }

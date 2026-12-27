@@ -84,6 +84,60 @@ struct CommandSafetyTests {
                                               "--to", "recipe", "--backups", dir.path, "--timeout", "1", "--verbose"])) == 0)
     }
 
+    @Test @MainActor func rejectAmbiguousHardwareCommands() async throws {
+        // Invalid commands must fail in option handling, before reading any file or opening a transport.
+        for args in [
+            ["write-test", "--slot", "seven"], ["load", "one", "two"], ["load", "one", "--slots", "1", "--slot", "2"],
+            ["rename", "--slot", "3", "--name", "Sky", "--dry-run"],
+            ["settings-put", "unused", "--dry-rnu", "--i-understand-this-overwrites-every-setting"],
+            ["ble-restore", "unused", "--dry-run", "--i-understand-this-is-experimental"],
+            ["look-live", "unused", "--reherse"], ["look-restore", "unused", "--dryrun"]
+        ] {
+            #expect(await CLI.run(args) == 1)
+        }
+        for args in [["--start", "2"], ["--reherse"], ["--profile", "unused"], ["--poll-ms", "0"], ["--repeat", "a"]] {
+            #expect(throws: RawConvError.self) { try RawConvCLI.Args(["rawconv", "one.raf"] + args).validate() }
+        }
+        #expect(throws: RawConvError.self) { try RawConvCLI.Args(["--dry-run", "rawconv", "one.raf"]) }
+        let valid = try await snapshot()
+        try CLI.requireUndo(valid, for: [1, 7])
+        var bad = valid
+        bad.serial = nil
+        #expect(throws: CameraError.self) { try CLI.requireUndo(bad, for: [1]) }
+        bad = valid
+        bad.slots[6].props = []
+        #expect(throws: CameraError.self) { try CLI.requireUndo(bad, for: [1, 7]) }
+        bad.slots.removeLast()
+        #expect(throws: CameraError.self) { try CLI.requireUndo(bad, for: [7]) }
+    }
+
+    @Test @MainActor func rawRehearsalPreservesCollidingNamesAndRefusesOverwrites() async throws {
+        let dir = try temporaryDirectory()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let raf = dir.appendingPathComponent("frame.RAF")
+        let list = dir.appendingPathComponent("variants.json")
+        let out = dir.appendingPathComponent("out")
+        try FakeRawConvCamera.tinyRAF().write(to: raf)
+        let looks = ["Sky", "Sky", "Sky 2"].map { RenderVariant(name: $0, settings: .unchanged) }
+        try JSONEncoder().encode(looks).write(to: list)
+        let args = ["rawconv", raf.path, "--variants", list.path, "--out", out.path, "--rehearse", "--poll-ms", "1"]
+        try await RawConvCLI.run(args)
+        let manifest = out.appendingPathComponent("renders.json")
+        let data = try Data(contentsOf: manifest)
+        let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let records = try #require(obj["variants"] as? [[String: Any]])
+        let names = ["sky", "sky-2", "sky-2-2"].map { "frame__\($0).REHEARSAL.jpg" }
+        #expect(records.compactMap { $0["file"] as? String } == names)
+        for name in names {
+            let file = out.appendingPathComponent(name)
+            #expect(try fm.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+            #expect(try Data(contentsOf: file) == FakeRawConvCamera.Config().renderBytes)
+        }
+        await #expect(throws: (any Error).self) { try await RawConvCLI.run(args) }
+        #expect(try Data(contentsOf: manifest) == data)
+    }
+
     @Test func privateBackupsAreExclusive() throws {
         let dir = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

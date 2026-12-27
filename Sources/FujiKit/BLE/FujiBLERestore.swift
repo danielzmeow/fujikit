@@ -165,12 +165,24 @@ extension FujiBLEFlows {
             for hex in [requestValue, readyValuePrefix, completeValuePrefix, finishValue].compactMap({ $0 }) where Data(hexString: hex) == nil {
                 throw FujiBLEError.unsupported("profile value \(hex) isn't hex")
             }
-            guard (1...FujiBLE.maxChunkPayload).contains(chunkSize) else {
-                throw FujiBLEError.unsupported("chunk_size must be 1…\(FujiBLE.maxChunkPayload)")
+            guard ((trailerSum ? 4 : 1)...FujiBLE.maxChunkPayload).contains(chunkSize),
+                  UInt16(exactly: seqStart) != nil, lastSeq.map({ UInt16(exactly: $0) != nil }) ?? true else {
+                throw FujiBLEError.unsupported("Invalid restore chunk size or sequence number.")
+            }
+            guard [readyTimeout * 1000, requestWait * 1000, ackTimeout * 1000, completeTimeout * 1000, gapMs]
+                .allSatisfy({ $0.isFinite && $0 >= 0 && $0 < Double(Int.max) }) else {
+                throw FujiBLEError.unsupported("Invalid restore timeout or frame delay.")
             }
             guard ["auto", "ack", "fixed"].contains(pacing) else { throw FujiBLEError.unsupported("pacing must be auto, ack or fixed") }
-            for op in setup where !["file_information", "write_u32", "write"].contains(op.op) {
-                throw FujiBLEError.unsupported("unknown setup op \(op.op)")
+            for op in setup {
+                switch op.op {
+                case "file_information": continue
+                case "write_u32" where op.value.flatMap(UInt32.init(exactly:)) != nil,
+                     "write" where op.valueHex.flatMap(Data.init(hexString:)) != nil:
+                    if let c = op.char, !c.isEmpty { continue }
+                default: break
+                }
+                throw FujiBLEError.unsupported("Invalid or incomplete restore setup operation: \(op.op)")
             }
         }
 
@@ -179,6 +191,12 @@ extension FujiBLEFlows {
         /// Upload frames: u16 seq, u32 len, data; the last frame (seq 0xFFFF by default) carries the u16 sum of every
         /// data byte. Same bytes as Python `RestoreProfile.frames` / `gatt.plan_upload_frames`.
         public func frames(_ data: Data) -> [Data] {
+            guard (1...BLEBackupPayload.maximumSize).contains(data.count), (try? validate()) != nil else { return [] }
+            let remainder = (data.count - 1) % chunkSize + 1
+            let count = (data.count + chunkSize - 1) / chunkSize + (trailerSum && remainder > chunkSize - 2 ? 1 : 0)
+            let numbered = seqStart..<(seqStart + count - (lastSeq == nil ? 0 : 1))
+            guard numbered.upperBound <= Int(UInt16.max) + 1,
+                  lastSeq.map({ !numbered.contains($0) }) ?? true else { return [] }
             let bytes = [UInt8](data)
             let tail = trailerSum ? 2 : 0
             var pieces: [[UInt8]] = stride(from: 0, to: bytes.count, by: chunkSize).map { Array(bytes[$0..<min($0 + chunkSize, bytes.count)]) }
@@ -234,6 +252,17 @@ extension FujiBLEFlows {
         guard p.hasRequest, let reqChar = p.requestChar, let reqValue = p.requestValue.flatMap(Data.init(hexString:)) else {
             throw restoreUnsupported
         }
+        try Task.checkCancellation()
+        try p.validate()
+        let frames = p.frames(file)
+        guard !frames.isEmpty, !reqChar.isEmpty, !reqValue.isEmpty else {
+            throw FujiBLEError.transfer("Invalid restore request, file size or sequence range. No request was sent.")
+        }
+        let setup = p.setupWrites(file)
+        if let capacity = await gatt.maximumWriteLength,
+           frames.contains(where: { $0.count > capacity }) || setup.contains(where: { $0.1.count > capacity }) {
+            throw FujiBLEError.unsupported("Restore frames exceed the connection's write capacity. No request was sent.")
+        }
         guard await gatt.has(FujiBLE.filePartialData) else { throw FujiBLEError.missingCharacteristic(FujiBLE.filePartialData) }
         for u in p.subscribe { await gatt.subscribe(u) }
         for u in Set([p.ackChar] + [p.readyChar, p.completeChar].compactMap { $0 }) {
@@ -256,12 +285,15 @@ extension FujiBLEFlows {
             log("no known ready signal: listening \(p.requestWait) s")
             try await Task.sleep(for: .milliseconds(Int(p.requestWait * 1000)))
         }
-        for (c, v) in p.setupWrites(file) { try await gatt.write(c, v) }
-        let frames = p.frames(file)
+        for (c, v) in setup {
+            try Task.checkCancellation()
+            try await gatt.write(c, v)
+        }
         var acks: Bool? = p.pacing == "ack" ? true : p.pacing == "fixed" ? false : nil
         var lastAck: Data?
         _ = await gatt.drain(p.ackChar)
         for (i, frame) in frames.enumerated() {
+            try Task.checkCancellation()
             if p.frameWithResponse { try await gatt.write(FujiBLE.filePartialData, frame) } else { try await gatt.writeCommand(FujiBLE.filePartialData, frame) }
             if acks == nil {
                 lastAck = await gatt.nextValue(p.ackChar, timeout: firstAckWait)
@@ -289,6 +321,9 @@ extension FujiBLEFlows {
                     if v.starts(with: prefix) { break }
                 }
             }
+            if !prefix.isEmpty, seen.isEmpty {
+                throw FujiBLEError.transfer("Missing required restore completion signal. Camera state is unverified.")
+            }
             if let last = seen.last, !prefix.isEmpty, !last.starts(with: prefix) {
                 throw FujiBLEError.transfer("The camera ended with \(last.hexString), not \(prefix.hexString): it probably refused the file (checksum, other body, not a clean state).")
             }
@@ -296,6 +331,7 @@ extension FujiBLEFlows {
         }
         func finish() async throws {
             guard let fc = p.finishChar, let fv = p.finishValue.flatMap(Data.init(hexString:)) else { return }
+            try Task.checkCancellation()
             try await gatt.write(fc, fv)
         }
         var final: Data?

@@ -250,10 +250,7 @@ public actor CameraLink: CameraLinking {
             throw CameraError.invalid("The camera's identity could not be backed up. Nothing was written.")
         }
         for (target, snapshot) in zip(targets, backup.slots) {
-            // Conditional properties may be unreadable while inactive (e.g. Kelvin with Auto WB).
-            // Require the fields needed to restore the OLD look, not fields only the new look activates.
-            let needed = Set(SlotEncoder.writes(for: snapshot.values, model: model).map(\.propID))
-            guard needed.isSubset(of: Set(snapshot.rawProps.map(\.id))) else {
+            guard snapshot.isComplete(for: model) else {
                 throw CameraError.invalid("C\(target.slot) could not be fully backed up. Nothing was written.")
             }
         }
@@ -263,7 +260,7 @@ public actor CameraLink: CameraLinking {
             try Task.checkCancellation()
             broadcaster.send(.writing(slot: p.slot, of: targets.count))
             do {
-                let report = try await camera.writeSlot(p.slot, recipe: p.recipe, base: before.rawProps)
+                let report = try await camera.writeChecked(before, recipe: p.recipe)
                 reports.append(report)
                 onSlot(SlotReport(write: report))
             } catch {
@@ -292,12 +289,13 @@ public actor CameraLink: CameraLinking {
         try CameraCompatibility.requireRecipeModel(info.model)
         let fresh = try await snapshot(backup.slots.map(\.slot))
         try backup.requireSameCamera(as: fresh)
-        guard backup.slots.allSatisfy({ !$0.props.isEmpty && $0.rawProps.count == $0.props.count }) else {
+        guard backup.slots.allSatisfy({ $0.isComplete(for: info.model) }),
+              fresh.slots.allSatisfy({ $0.isComplete(for: info.model) }) else {
             throw CameraError.invalid("The saved slot backup is incomplete. Nothing was written.")
         }
         lastBackup = fresh
         try onBackup(fresh)
-        let reports = try await camera.restore(backup.slots)
+        let reports = try await camera.restore(backup.slots, checking: fresh.slots)
         broadcaster.send(.done)
         return LoadReport(slots: reports, backup: fresh)
     }
@@ -307,6 +305,7 @@ public actor CameraLink: CameraLinking {
 
     @discardableResult
     public func applyLookLive(_ recipe: Recipe, only codes: Set<UInt16>?, onSnapshot: @Sendable (LiveSnapshot) throws -> Void) async throws -> LiveLookReport {
+        try recipe.validate()
         let plan = LiveLook.plan(for: recipe, only: codes)
         guard !plan.isEmpty else { throw fail(CameraError.invalid("Nothing to write: --only matched none of this look's codes.")) }
         if !connected { try await connect() }

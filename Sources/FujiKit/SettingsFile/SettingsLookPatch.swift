@@ -95,6 +95,7 @@ extension FujiSettingsFile {
     /// raw 7, matches). Empty = the slot holds the look.
     public func mismatches(slot: Int, against recipe: Recipe) -> [String] {
         guard (1...7).contains(slot) else { return ["slot \(slot) is not 1…7"] }
+        do { try LookSlotMap.validate(recipe) } catch { return [String(describing: error)] }
         var out: [String] = []
         let wantName = recipe.slotName
         let haveName = name(slot: slot)
@@ -453,6 +454,14 @@ enum LookSlotMap {
 
     static func wbCode(_ r: Recipe) -> Int { wbCodes[r.whiteBalance] ?? 0x0002 }
 
+    /// The legacy settings-file map treats Kelvin zero as 5500 K. Validate
+    /// everything else before converting any user-provided values to wire bytes.
+    static func validate(_ recipe: Recipe) throws {
+        var r = recipe
+        if r.whiteBalance == .kelvin && r.kelvin == 0 { r.kelvin = 5500 }
+        do { try r.validate() } catch { throw SettingsFileError.invalid(String(describing: error)) }
+    }
+
     /// `recipe_values`, in the same key order.
     static func values(for r: Recipe) -> [(String, LookValue)] {
         let sim = filmSimCodes[r.filmSim] ?? 1
@@ -507,8 +516,12 @@ enum LookSlotMap {
     static func edits(for placements: [FujiSettingsFile.LookPlacement], in file: FujiSettingsFile, allowInferred: Bool) throws -> Plan {
         var plan = Plan()
         plan.names = file.names
+        guard Set(placements.map(\.slot)).count == placements.count else {
+            throw SettingsFileError.invalid("Each look must target a distinct slot.")
+        }
         for p in placements {
             guard (1...7).contains(p.slot) else { throw SettingsFileError.invalid("slot \(p.slot) is not 1..7") }
+            try validate(p.recipe)
             let anchor = file.anchors[p.slot - 1]
             let wb = wbCode(p.recipe)
             let name = p.recipe.slotName

@@ -343,7 +343,8 @@ extension FujiSettingsFile {
     /// Printable ASCII, then zeros to the end of the field (an empty name passes).
     static func isZeroPaddedASCII(_ field: [UInt8]) -> Bool {
         let text = field.prefix { $0 != 0 }
-        return field[text.count...].allSatisfy { $0 == 0 } && text.allSatisfy { (0x20..<0x7F).contains($0) }
+        return text.count < field.count && field[text.count...].allSatisfy { $0 == 0 }
+            && text.allSatisfy { (0x20..<0x7F).contains($0) }
     }
 
     /// A settings file's structure, mapped or not: header, payload, the checksum under the current additive model, and

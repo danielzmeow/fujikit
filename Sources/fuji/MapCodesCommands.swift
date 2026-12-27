@@ -49,14 +49,12 @@ enum MapCodesCLI {
         let savers = CodeMap.Savers(
             slots: { b in
                 let path = "\(dir)/slots-\(stamp)-map-codes.json"
-                try CLI.makeParentSync(path)
-                try b.jsonData().write(to: URL(fileURLWithPath: path))
+                try savePrivateDurable(b.jsonData(), to: path)
                 return path
             },
             settings: { data, label in
                 let path = "\(dir)/settings-\(stamp)-map-codes-\(label).dat"
-                try CLI.makeParentSync(path)
-                try data.write(to: URL(fileURLWithPath: path))
+                try savePrivateDurable(data, to: path)
                 return path
             })
         print("map-codes: \(toMap.count) value(s) to map in C\(slot), plus \(probes.count - toMap.count) control(s)")
@@ -65,8 +63,7 @@ enum MapCodesCLI {
             return try await CodeMap.run(cam, slot: slot, probes: probes, rehearsal: rehearse, save: savers, log: { print($0) })
         }
         let out = o.values["--out"] ?? "\(dir)/codes-\(stamp).json"
-        try CLI.makeParent(out)
-        try report.jsonData().write(to: URL(fileURLWithPath: out))
+        try savePrivateDurable(report.jsonData(), to: out)
         print("")
         for c in report.codes {
             let guess = c.agrees.map { $0 ? "the X-T5 guess was right" : "the X-T5 guess said \(c.inferred.map(String.init) ?? "?")" } ?? ""

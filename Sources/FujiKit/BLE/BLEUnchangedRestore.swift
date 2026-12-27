@@ -15,15 +15,7 @@ extension FujiBLEFlows {
     ) async throws -> RestoreResult {
         guard experimental else { throw restoreUnsupported }
         let fresh = try await backupSettings(gatt, log: log)
-        guard fresh.checksumOK == true, fresh.header.magicOK, fresh.header.lengthConsistent,
-              !fresh.header.model.isEmpty, !fresh.header.serial.isEmpty,
-              !fresh.wireData.isEmpty else {
-            throw FujiBLEError.transfer("Fresh backup failed integrity checks. No restore request was sent.")
-        }
-        let decoded = try BLEBackupPayload.decode(fresh.wireData, reportedSize: fresh.reportedSize)
-        guard decoded.data == fresh.data, decoded.compressed == fresh.compressed else {
-            throw FujiBLEError.transfer("Fresh backup representations disagree. No restore request was sent.")
-        }
+        try BLEBackupPayload.validate(fresh)
         try onSafetyBackup(fresh)
         try Task.checkCancellation()
         try await Task.sleep(for: betweenTransfers)

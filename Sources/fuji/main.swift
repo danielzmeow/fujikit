@@ -91,6 +91,7 @@ enum CLI {
     /// Commands that write to the camera refuse flags they don't know, so a typo or a flag another command takes
     /// (e.g. `load plan.json --dry-run` before load had one) can never turn into a real write.
     static func rejectUnknownFlags(_ o: Options, allowed: Set<String>) throws {
+        if let error = o.parseError { throw error }
         let common: Set<String> = ["--verbose", "--timeout", "--catalog", "--backups"]
         let unknown = o.flags.subtracting(allowed).subtracting(common)
             .union(Set(o.values.keys).subtracting(allowed).subtracting(common))
@@ -492,14 +493,27 @@ enum CLI {
         }
     }
 
+    /// A saved file is only an undo if restore will accept it for every target.
+    static func requireUndo(_ backup: SlotBackup, for targets: [Int]) throws {
+        guard backup.serial?.isEmpty == false, backup.firmware?.isEmpty == false, !backup.model.isEmpty else {
+            throw CameraError.invalid("The camera identity is incomplete. Nothing was written.")
+        }
+        try SlotBackup.validateTargets(backup.slots.map(\.slot), protected: [])
+        for target in targets {
+            guard let entry = backup.slots.first(where: { $0.slot == target }), entry.isComplete(for: backup.model) else {
+                throw CameraError.invalid("Could not back up C\(target) for restore. Nothing was written.")
+            }
+        }
+    }
+
     static func writeTest(_ o: Options) async throws {
         try rejectUnknownFlags(o, allowed: ["--slot", "--recipe", "--name"])
-        let slot = Int(o.values["--slot"] ?? "7") ?? 7
-        guard (1...7).contains(slot) else { throw CameraError.invalid("--slot must be 1–7") }
+        guard o.positional.isEmpty, let slot = Int(o.values["--slot"] ?? "7"), (1...7).contains(slot) else { throw CameraError.invalid("--slot must be 1–7") }
         var look = testLook
         if let file = o.values["--recipe"] {
             look = try Recipe.single(from: Data(contentsOf: URL(fileURLWithPath: file)), pathLabel: file)
         }
+        if let name = o.values["--name"] { look.name = name }
         try look.validate()
         print("test look for C\(slot): \"\(look.slotName)\" — \(look.filmSim.rawValue), \(look.dynamicRange.rawValue), WB \(look.whiteBalance.rawValue) R\(look.wbShiftR) B\(look.wbShiftB), H\(look.highlight) S\(look.shadow) C\(look.color)")
         try await withCamera(o) { cam in
@@ -508,16 +522,17 @@ enum CLI {
             // 1. Safety net first: every slot, saved before anything changes.
             let t = ContinuousClock.now
             let backup = try await cam.backup()
+            try requireUndo(backup, for: [slot])
+            guard let before = backup.slots.first(where: { $0.slot == slot }) else { throw CameraError.invalid("Missing C\(slot)") }
             let path = try save(backup, to: nil, o)
-            print("backed up C1–C7 in \(ms(since: t)) → \(path)")
-            let before = backup.slots[slot - 1]
+            print("backed up \(backup.slots.count) slots in \(ms(since: t)) → \(path)")
             print("before: \(before.line)")
             // 2. Write.
             let skip = CameraCompatibility.unwritableSlotProps(model: await cam.model)
             let plan = SlotEncoder.plan(slot: slot, recipe: look, base: before.rawProps).filter { !skip.contains($0.propID) }
             print("plan (\(plan.count) SetDevicePropValue): " + plan.map(\.description).joined(separator: " "))
             let tw = ContinuousClock.now
-            let report = try await cam.writeSlot(slot, recipe: look, base: before.rawProps)
+            let report = try await cam.writeChecked(before, recipe: look)
             print("wrote in \(ms(since: tw)): " + (report.isClean
                 ? "CLEAN, every prop read back identical"
                 : "WITH NOTES (\(report.rejected.count) refused, \(report.mismatched.count) didn't stick; see the line above)"))
@@ -577,7 +592,10 @@ enum CLI {
     /// or specific target slots (`--slot` / `--slots`) while refusing to overwrite `--protect` slots.
     static func load(_ o: Options) async throws {
         try rejectUnknownFlags(o, allowed: ["--dry-run", "--slot", "--slots", "--protect", "--json"])
-        guard let file = o.positional.first else { throw CameraError.invalid("load needs a plan .json") }
+        guard o.positional.count == 1, let file = o.positional.first else { throw CameraError.invalid("load needs one plan .json") }
+        guard o.values["--slots"] == nil || o.values["--slot"] == nil else {
+            throw CameraError.invalid("Choose either --slot or --slots. Nothing was written.")
+        }
         let parsed = try SlotDiff.parseRecipes(from: Data(contentsOf: URL(fileURLWithPath: file)), pathLabel: file)
         guard !parsed.isEmpty else { throw CameraError.invalid("plan has no looks") }
         guard parsed.count <= 7 else { throw CameraError.invalid("plan has \(parsed.count) looks; at most 7 custom slots exist. Nothing was written.") }
@@ -629,17 +647,15 @@ enum CLI {
             for look in looks { try look.validate(for: model) }
             let t = ContinuousClock.now
             let backup = try await cam.backup()
-            for p in placements where backup.slots.first(where: { $0.slot == p.slot }) == nil {
-                throw CameraError.invalid("\(model) does not have slot C\(p.slot) (read \(backup.slots.count) slots). Nothing was written.")
-            }
+            try requireUndo(backup, for: placements.map(\.slot))
             let path = try save(backup, to: nil, o)
             if !asJSON { print("backed up \(backup.slots.count) slots in \(ms(since: t)) → \(path)") }
             let tw = ContinuousClock.now
             var clean = 0
             var outcomes: [LoadJSONPayload.SlotOutcome] = []
             for p in placements {
-                let baseProps = backup.slots.first(where: { $0.slot == p.slot })?.rawProps
-                let report = try await cam.writeSlot(p.slot, recipe: p.look, base: baseProps)
+                guard let before = backup.slots.first(where: { $0.slot == p.slot }) else { throw CameraError.invalid("Missing backup.") }
+                let report = try await cam.writeChecked(before, recipe: p.look)
                 if report.isClean { clean += 1 }
                 let notes = report.rejected + report.mismatched
                 outcomes.append(.init(slot: p.slot, name: p.look.slotName, filmSim: p.look.filmSim.rawValue,
@@ -683,9 +699,10 @@ enum CLI {
             // Save current slots before overwriting so even `fuji restore` is reversible (docs/SAFETY.md).
             let t = ContinuousClock.now
             let before = try await cam.backup()
+            try requireUndo(before, for: slots.map(\.slot))
             let beforePath = try save(before, to: "\(o.backupsDir)/slots-before-restore-\(SlotBackup.fileStamp()).json", o)
             print("backed up \(before.slots.count) current slots in \(ms(since: t)) → \(beforePath)")
-            let reports = try await cam.restore(slots)
+            let reports = try await cam.restore(slots, checking: before.slots)
             guard reports.allSatisfy(\.isClean) else { throw CameraError.invalid("Restore incomplete. See above and compare with \(beforePath).") }
             print("restored cleanly")
         }
@@ -698,8 +715,7 @@ enum CLI {
             let file = try await cam.getSettingsFile()
             let header = SettingsFileHeader(file)
             let path = o.positional.first ?? "\(o.backupsDir)/settings-\(SlotBackup.fileStamp()).dat"
-            try makeParent(path)
-            try file.write(to: URL(fileURLWithPath: path))
+            try savePrivateDurable(file, to: path)
             let magic = String(decoding: file.prefix(16), as: UTF8.self)
             print("\(file.count) bytes in \(ms(since: t)) · magic \"\(magic)\" · model \"\(header.model)\""
                 + (header.magicOK ? " · payload 0x\(String(header.payloadStart, radix: 16))+\(header.payloadLength) (\(header.lengthConsistent ? "consistent" : "INCONSISTENT"))" : ""))
@@ -708,13 +724,10 @@ enum CLI {
     }
 
     static func settingsPut(_ o: Options) async throws {
-        guard let file = o.positional.first else { throw CameraError.invalid("settings-put needs a .dat file") }
+        try rejectUnknownFlags(o, allowed: ["--dry-run", "--i-understand-this-overwrites-every-setting"])
+        guard o.positional.count == 1, let file = o.positional.first else { throw CameraError.invalid("settings-put needs a .dat file") }
         let data = try Data(contentsOf: URL(fileURLWithPath: file))
-        let h = SettingsFileHeader(data)
-        guard h.magicOK else { throw CameraError.invalid("\(file) is not a FUJIFILMX-BACKUP file") }
-        guard h.lengthConsistent else {
-            throw CameraError.invalid("\(file): header payload length doesn't match the file size (truncated or not a settings file)")
-        }
+        let h = try FujiCamera.restoreHeader(data)
         print("\(file): \(data.count) bytes · sha256 \(sha256Hex(data).prefix(16))… · \(h.model) serial …\(h.serial.suffix(4)) · v\(h.version)")
         let names = SettingsFileNames.read(data)
         if !names.isEmpty { print("slot names in the file: " + names.enumerated().map { "C\($0.offset + 1) \"\($0.element)\"" }.joined(separator: " · ")) }
@@ -727,7 +740,7 @@ enum CLI {
         }
         try await withCamera(o) { cam in
             let model = await cam.model
-            guard model.isEmpty || model == h.model else {
+            guard !model.isEmpty, model == h.model else {
                 throw CameraError.invalid("this file is from a \(h.model) but the camera is a \(model)")
             }
             let t = ContinuousClock.now
@@ -738,14 +751,21 @@ enum CLI {
 
     /// Change only one slot's name: two settings files that differ in exactly one known field pin the checksum.
     static func rename(_ o: Options) async throws {
+        try rejectUnknownFlags(o, allowed: ["--slot", "--name"])
+        guard o.positional.isEmpty else { throw CameraError.invalid("rename takes only --slot and --name") }
         guard let slot = o.values["--slot"].flatMap(Int.init), (1...7).contains(slot) else { throw CameraError.invalid("rename needs --slot 1–7") }
         guard let name = o.values["--name"] else { throw CameraError.invalid("rename needs --name \"New name\"") }
-        if name.count > 14 { print("note: \(name.count) characters; the PTP writer keeps names ≤14 (the camera allows up to 25)") }
+        guard !name.isEmpty, name.utf8.count <= 25, name.utf8.allSatisfy({ (32...126).contains($0) }) else {
+            throw CameraError.invalid("slot name must be 1–25 plain ASCII characters")
+        }
         try await withCamera(o) { cam in
             try await requireVerifiedWrites(cam)
+            let backup = try await cam.backup()
+            try requireUndo(backup, for: [slot])
+            let path = try save(backup, to: nil, o)
+            print("undo: fuji restore \(path) --slot \(slot)")
             let (old, now) = try await cam.renameSlot(slot, to: name)
             print(now == name ? "C\(slot): \"\(old)\" → \"\(now)\" (read back OK)" : "C\(slot): wrote \"\(name)\" but it reads back \"\(now)\"")
-            print("undo: fuji rename --slot \(slot) --name \"\(old)\"")
         }
     }
 
@@ -756,7 +776,11 @@ enum CLI {
         let actual = try await withCamera(o) { cam in try await cam.readAll() }
         var allOK = true
         for want in expected.slots {
-            guard let got = actual.first(where: { $0.slot == want.slot }) else { continue }
+            guard let got = actual.first(where: { $0.slot == want.slot }) else {
+                print("C\(want.slot) missing on camera")
+                allOK = false
+                continue
+            }
             var diffs: [String] = []
             if !want.name.isEmpty && want.name != got.name { diffs.append("name \"\(got.name)\" (want \"\(want.name)\")") }
             let have = Dictionary(got.props.map { ($0.id, $0.hex) }, uniquingKeysWith: { a, _ in a })
@@ -858,10 +882,9 @@ enum CLI {
             if bytes % 4096 < 120 { print("  \(bytes) bytes…") }
         }
         let path = o.positional.first ?? "\(o.backupsDir)/ble-settings-\(SlotBackup.fileStamp()).dat"
-        try makeParent(path)
-        try result.data.write(to: URL(fileURLWithPath: path))
+        try savePrivateDurable(result.data, to: path)
         if result.compressed {
-            try result.wireData.write(to: URL(fileURLWithPath: path + ".wire.zlib"))
+            try savePrivateDurable(result.wireData, to: path + ".wire.zlib")
             print("preserved compressed wire file: \(path).wire.zlib (\(result.wireData.count) bytes; transport checksum applies to these bytes)")
         }
         let h = result.header
@@ -875,7 +898,8 @@ enum CLI {
     }
 
     static func bleRestore(_ o: Options) async throws {
-        guard let file = o.positional.first else { throw CameraError.invalid("ble-restore needs a settings .dat file") }
+        try rejectUnknownFlags(o, allowed: ["--i-understand-this-is-experimental", "--profile", "--pair", "--name", "--no-verify-after"])
+        guard o.positional.count == 1, let file = o.positional.first else { throw CameraError.invalid("ble-restore needs a settings .dat file") }
         guard o.flags.contains("--i-understand-this-is-experimental") else {
             throw CameraError.invalid("Bluetooth restore is EXPERIMENTAL and replaces every setting. Re-run with --i-understand-this-is-experimental")
         }
@@ -898,8 +922,7 @@ enum CLI {
             data, profile: profile, experimental: true, verifyAfter: !o.flags.contains("--no-verify-after"),
             onSafetyBackup: { safety in
                 let path = "\(dir)/ble-safety-\(SlotBackup.fileStamp()).dat"
-                try CLI.makeParentSync(path)
-                try safety.write(to: URL(fileURLWithPath: path))
+                try savePrivateDurable(safety, to: path)
                 print("safety backup saved: \(path) (\(safety.count) bytes)")
             },
             progress: { done, total in if done % 50 == 0 || done == total { print("  \(done)/\(total) frames") } })

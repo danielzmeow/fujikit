@@ -143,6 +143,7 @@ public enum FujiBLE {
 
     /// The client name as written to 85b9163e: UTF-8 plus one NUL, trimmed on a character boundary to fit 30.
     public static func encodeClientName(_ name: String, maxLength: Int = 0x1E) -> Data {
+        guard maxLength > 0 else { return Data() }
         var n = name
         while n.utf8.count + 1 > maxLength { n.removeLast() }
         return Data(n.utf8) + Data([0])
@@ -161,8 +162,10 @@ public enum FujiBLE {
     /// other trailer is 0 (docs/FUJIFILM-PROTOCOL.md §3.7). Python: gatt.py (golden vectors in
     /// Fixtures/xapp-restore-vectors.json).
     public static func restoreFrames(_ data: Data, chunk: Int = restoreChunk) -> [Data] {
+        guard (1...maxChunkPayload).contains(chunk), data.count <= BLEBackupPayload.maximumSize else { return [] }
         let bytes = [UInt8](data)
         let count = (bytes.count + chunk - 1) / chunk
+        guard count <= Int(lastSeq) + 1 else { return [] }
         let sum = UInt16(byteSum16(data))
         return (0..<count).map { i in
             let piece = Data(bytes[(i * chunk)..<min((i + 1) * chunk, bytes.count)])
@@ -407,7 +410,12 @@ public struct BackupAssembler: Sendable {
 
     @discardableResult
     public mutating func add(_ raw: Data) throws -> FileChunk {
+        guard !finished else { throw FujiBLEError.framing("Received more data after the last backup chunk.") }
         let ch = try FileChunk.parse(raw)
+        guard ch.length >= (ch.isLast ? 2 : 1),
+              data.count + ch.length - (ch.isLast ? 2 : 0) <= BLEBackupPayload.maximumSize else {
+            throw FujiBLEError.framing("Backup chunk is empty, lacks its trailer, or exceeds the settings size limit.")
+        }
         seqs.append(ch.seq)
         if ch.isLast {
             // The final piece ends with the checksum of everything before it.

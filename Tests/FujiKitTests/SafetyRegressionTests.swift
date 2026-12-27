@@ -19,6 +19,9 @@ struct SafetyRegressionTests {
         let result = try await BLESlotWriter.write([.init(slot: 7, recipe: look)], to: camera,
                                                    timing: .immediate, onBackup: { _ in })
         #expect(result.result == .notVerified)
+        #expect(result.backup == original && result.written != nil && result.after == nil)
+        #expect(result.verdicts.count == 1 && result.verdicts.allSatisfy { !$0.isConfirmed })
+        #expect(camera.record.backupRequests == 2, "one safety backup and one read-back, no retries on malformed bytes")
         #expect(camera.record.restoreRequests == 1)
         #expect(camera.record.applied == 1)
         #expect(camera.settings[0x600] != original[0x600])
@@ -38,6 +41,12 @@ struct SafetyRegressionTests {
         let items = try await camera.list(hint: ListHint(since: "2026-10-09"))
         let item = try #require(items.first { $0.kind == .jpeg })
         let dest = root.appendingPathComponent("original.JPG")
+        let redirected = root.appendingPathComponent("redirected.JPG")
+        try FileManager.default.createSymbolicLink(at: redirected, withDestinationURL: root)
+        for invalid in [root, redirected] {
+            await #expect(throws: ImportError.self) { try await OriginalJPEG.download(item, from: camera, to: invalid) }
+        }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: redirected.path) == root.path)
         await #expect(throws: ImportError.self) { try await OriginalJPEG.download(item, from: camera, to: dest) }
         #expect(!FileManager.default.fileExists(atPath: dest.path))
         #expect(!JPEGCheck.isComplete(dest))
