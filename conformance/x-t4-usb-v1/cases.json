@@ -1,0 +1,14 @@
+[
+  {"case":"recorded target","firmware":"2.12","slot":7,"want":"in-profile"},
+  {"case":"first saved slot","firmware":"2.12","slot":1,"want":"in-profile"},
+  {"case":"older firmware","firmware":"2.11","slot":7,"want":"read-only"},
+  {"case":"unrecognized firmware","firmware":"unknown","slot":7,"want":"read-only"},
+  {"case":"firmware absent","slot":7,"want":"read-only"},
+  {"case":"live controls","firmware":"2.12","slot":0,"want":"outside-slots"},
+  {"case":"eighth slot","firmware":"2.12","slot":8,"want":"outside-slots"},
+  {"case":"Smooth Skin","firmware":"2.12","slot":7,"property":"0xD198","want":"omit-setting"},
+  {"case":"simulation unavailable","firmware":"2.12","slot":7,"film":"Reala Ace","want":"unavailable-film"},
+  {"case":"second unavailable simulation","firmware":"2.12","slot":7,"film":"Nostalgic Neg","want":"unavailable-film"},
+  {"case":"recorded simulation","firmware":"2.12","slot":7,"film":"Classic Chrome","want":"in-profile"},
+  {"case":"unknown simulation","firmware":"2.12","slot":7,"film":"unknown","want":"unverified-film"}
+]

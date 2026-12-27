@@ -6,6 +6,13 @@ import FujiKit
 
 @Suite("Offline CLI and MCP safety")
 struct CommandSafetyTests {
+    @Test func releaseVersionMatchesBundle() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let bytes = try Data(contentsOf: root.appendingPathComponent("Sources/fuji/Info.plist"))
+        let plist = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any]
+        #expect(plist?["CFBundleShortVersionString"] as? String == MCPServer.serverVersion)
+    }
+
     private func temporaryDirectory() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -18,6 +25,22 @@ struct CommandSafetyTests {
         return try await camera.backup()
     }
 
+    @Test @MainActor func refuseUnsupportedRehearsalAndReportBeforeDispatch() {
+        // Parse only. A regression must never open a physical device in the test suite.
+        for command in ["backup", "show", "ble-scan", "ble-backup", "settings-get", "import-usb", "diff"] {
+            for flag in ["--rehearse", "--rehearse=true", "--report"] {
+                #expect(CLI.Options([command, flag]).parseError != nil)
+            }
+        }
+        for command in ["ble-check", "props", "set", "look-live", "look-restore", "map-codes", "import-wifi",
+                        "qualify-guide", "qualify-usb", "rawconv", "develop", "shoot"] {
+            #expect(CLI.Options([command, "--rehearse"]).parseError == nil)
+        }
+        #expect(CLI.Options(["info", "--report", "--rehearse"]).parseError == nil)
+        #expect(CLI.Options(["info", "--repotr"]).parseError != nil)
+        #expect(CLI.Options(["info", "--json", "--timeout", "3"]).parseError == nil)
+    }
+
     @Test @MainActor func neverConsumeFlagsAsValues() async {
         for flag in ["--timeout", "--slot", "--protect", "--expect-digest", "--model", "--backups", "--base-dr", "--snapshot"] {
             for suffix in [[], ["-h"], ["--dry-run"], ["--verbose"]] {
@@ -28,6 +51,24 @@ struct CommandSafetyTests {
         #expect(await CLI.run(["load", "unused", "--timeout", "--dry-run"]) == 1)
         #expect(CLI.Options(["set", "--slot", "1", "--slot", "2"]).parseError == .invalid("Duplicate option --slot."))
         #expect(CLI.Options(["project", "--base-dr", "-0.5"]).values["--base-dr"] == "-0.5")
+    }
+
+    @Test @MainActor func loadRefusesDRAutoInC7BeforeWritingC1() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("plan.json")
+        try JSONEncoder().encode([USBQualification.testLook, USBQualification.testLook]).write(to: file)
+        let fake = FakePTPCamera(firmware: "1.32")
+        await fake.configure {
+            $0.slots[7]?[FujiProp.dynamicRange] = PTPPack.u16(0xffff)
+            $0.slots[7]?[FujiProp.dRangePriority] = PTPPack.u16(0)
+        }
+        let original = await fake.slots
+        let options = CLI.Options(["load", file.path, "--slots", "1,7", "--backups", dir.path])
+        let error = CameraError.invalid("C7 contains dynamic range (DR Auto) which cannot be losslessly restored. Nothing was written.")
+        await #expect(throws: error) { try await CLI.load(options, transport: fake) }
+        #expect(await fake.writes.allSatisfy { $0.propID == FujiProp.slot })
+        #expect(await fake.slots == original)
     }
 
     @Test @MainActor func restoreRefusesBadTargetsAndForeignBackups() async throws {
@@ -179,6 +220,33 @@ struct CommandSafetyTests {
         #expect(throws: CameraError.self) {
             try ProjectInput.compile(path: nil, inline: .array([.int(1)]), target: "recipe", model: nil,
                                      firmware: nil, existingPath: nil, slot: 1, baseDR: 100)
+        }
+    }
+
+    @Test @MainActor func loadRefusesToTruncateOversizedPlans() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("looks.json")
+        let look = Recipe(name: "Test", filmSim: .classicChrome)
+        for count in [7, 8] {
+            let data = try JSONEncoder().encode(["looks": Array(repeating: look, count: count)])
+            try data.write(to: path)
+            let status = await CLI.run(["load", path.path, "--dry-run"])
+            #expect(status == (count == 7 ? 0 : 1))
+        }
+    }
+
+    @Test func proposalRejectsInvalidRecipeBeforeReadingBackup() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("look.json")
+        let look = Recipe(name: "Invalid", filmSim: .classicChrome, color: 17)
+        try JSONEncoder().encode(look).write(to: path)
+        let executor = LiveMCPExecutor()
+        let args: [String: JSONValue] = ["recipes_path": .string(path.path),
+                                        "backup_path": .string(dir.appendingPathComponent("missing.json").path)]
+        await #expect(throws: CameraError.self) {
+            try await executor.call(name: "fuji_propose_load", arguments: args)
         }
     }
 

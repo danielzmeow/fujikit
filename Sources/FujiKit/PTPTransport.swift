@@ -38,6 +38,14 @@ public protocol PTPTransport: AnyObject, Sendable {
     func transact(_ operation: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult
 }
 
+/// Explicit opt-in for an entirely in-memory RAW simulator in tests or previews.
+/// Conform only if this type can NEVER forward a command to physical hardware.
+/// It may receive synthetic, header-only RAF fixtures. Batch output is always rehearsal-only.
+/// Real devices, forwarding adapters and transports with switchable backends must use PTPTransport.
+public protocol SimulatedRAWTransport: PTPTransport {}
+
+extension FakeRawConvCamera: SimulatedRAWTransport {}
+
 // Internal wrappers must preserve the physical USB upload policy before SendObjectInfo.
 protocol USBTransportWrapper: PTPTransport {
     var wrapsPhysicalUSB: Bool { get }
@@ -45,7 +53,10 @@ protocol USBTransportWrapper: PTPTransport {
 
 extension PTPTransport {
     var requiresRAFPayload: Bool {
-        self is ImageCaptureTransport || (self as? any USBTransportWrapper)?.wrapsPhysicalUSB == true
+        // Check known forwarding paths before considering a simulator marker.
+        if self is ImageCaptureTransport { return true }
+        if let wrapper = self as? any USBTransportWrapper { return wrapper.wrapsPhysicalUSB }
+        return !(self is any SimulatedRAWTransport)
     }
 
     /// Command with an optional data phase from the camera (GetDevicePropValue, GetObject, …).

@@ -39,6 +39,47 @@ struct ImportIntegrityTests {
         }
     }
 
+    @Test("EXIF day correction cannot discard different bytes with the same name, size and timestamp")
+    func collidingEXIFCopies() async throws {
+        let root = try TempDir.make("exif-collision")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let a = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024, seed: 1)
+        let b = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024, seed: 2)
+        #expect(a.count == b.count && a != b)
+        let item = ImportItem(id: "1", name: "A.JPG", size: a.count)
+        let source = ScriptedSource(items: [item], bodies: ["1": a])
+        var options = ImportOptions(since: nil, thumbnails: false)
+        let first = try await PhotoImporter.importItems([item], from: source, into: library, options: options)
+        #expect(first.saved.map(\.file) == ["A.JPG"])
+        source.bodies["1"] = b
+        for strict in [false, true] {
+            options.requireOriginal = strict
+            let again = try await PhotoImporter.importItems([item], from: source, into: library, options: options)
+            #expect(again.saved.map(\.file) == (strict ? [] : ["A_2.JPG"]))
+            #expect(again.failures.isEmpty)
+        }
+        let dir = library.folder(for: day)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("A.JPG")) == a)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("A_2.JPG")) == b)
+        #expect(try await library.manifest(for: day).files.count == 2)
+    }
+
+    @Test("A lost link during the last date probe must not look like a successful empty import")
+    func lostDateProbe() async throws {
+        let root = try TempDir.make("exif-disconnect")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let item = ImportItem(id: "1", name: "A.JPG", size: 1000)
+        let source = ScriptedSource(items: [item], bodies: [:])
+        source.readError = .link("disconnected")
+        await #expect(throws: ImportError.link("disconnected")) {
+            try await PhotoImporter.run(source: source, library: ImportLibrary(root: root), options: .init(since: day))
+        }
+        source.readError = .unsupported("no partial reads")
+        let result = try await PhotoImporter.run(source: source, library: ImportLibrary(root: root), options: .init(since: day))
+        #expect(result.plan.undated == 1 && result.saved.isEmpty)
+    }
+
     @Test func invalidDateAndOversizedOffsetCannotRedirectImports() {
         #expect(ImportDay.parse("2024-02-29") == "2024-02-29")
         #expect(ImportDay.parse("2100-02-29") == nil)
@@ -113,11 +154,11 @@ struct ImportIntegrityTests {
         let item = ImportItem(id: "1", name: "A.RAF")
         let old = try await library.stagingURL(for: item)
         try Data([9]).write(to: old)
-        #expect(throws: ImportError.self) { try PartialFile(destination: old, expected: 20) }
+        #expect(throws: ImportError.self) { try PartialFile(destination: old, expected: 20, identity: ["test", "ptp:1", "original"]) }
         let next = try await library.stagingURL(for: item)
         #expect(next != old)
         #expect(try Data(contentsOf: old) == Data([9]))
-        let temp = try PartialFile(destination: next, expected: 20)
+        let temp = try PartialFile(destination: next, expected: 20, identity: ["test", "ptp:1", "original"])
         try FileManager.default.removeItem(at: temp.partURL)
         try Data([8]).write(to: temp.partURL)
         #expect(throws: ImportError.self) { try temp.finish() }
@@ -135,25 +176,221 @@ struct ImportIntegrityTests {
         let original = Data(repeating: 42, count: 655)
         try original.write(to: saved)
         try fm.createSymbolicLink(at: part, withDestinationURL: saved)
-        #expect(throws: ImportError.self) { try PartialFile(destination: target, expected: 512) }
+        #expect(throws: ImportError.self) { try PartialFile(destination: target, expected: 512, identity: ["test", "ptp:1", "original"]) }
         try fm.removeItem(at: part)
         try fm.linkItem(at: saved, to: part)
-        #expect(throws: ImportError.self) { try PartialFile(destination: target, expected: 512) }
+        #expect(throws: ImportError.self) { try PartialFile(destination: target, expected: 512, identity: ["test", "ptp:1", "original"]) }
         #expect(try Data(contentsOf: saved) == original)
         try fm.removeItem(at: part)
-        let first = try PartialFile(destination: target, expected: 512)
+        let first = try PartialFile(destination: target, expected: 512, identity: ["test", "ptp:1", "original"])
         defer { first.close() }
-        #expect(throws: ImportError.self) { try PartialFile(destination: target, expected: 512) }
+        #expect(throws: ImportError.self) { try PartialFile(destination: target, expected: 512, identity: ["test", "ptp:1", "original"]) }
     }
 
     #if os(macOS)
     @Test @MainActor func invalidCLIOptionsRejectedBeforeConnecting() throws {
         for args in [["--port", "65536"], ["--function", "-1"], ["--limit", "-1"], ["--limit", "many"],
                      ["--client-state", "-3"], ["--catalog", "-1"], ["--all", "--since", day],
+                     ["--dest", "--require-original"], ["--name", "--dry-run"], ["--ssid", "--rehearse"], ["--dest"],
                      ["--thumbs-only", "--no-thumbs"], ["--dryrun"]] {
             #expect(throws: ImportError.self) { try ImportCLI.Args(["import-wifi"] + args).validate() }
         }
         try ImportCLI.Args(["import-wifi", "--port", "55740", "--last", "3", "--dry-run"]).validate()
     }
     #endif
+}
+
+extension ImportIntegrityTests {
+    @Test("A resized copy satisfies the default, never a request for the original")
+    func requireOriginal() async throws {
+        let root = try TempDir.make("original-policy")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let small = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024)
+        let full = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 4096)
+        let item = ImportItem(id: "1", name: "A.JPG", size: full.count, captured: CaptureTime.parsePTP(ptpDate(day)))
+        let source = ScriptedSource(route: .wifi, items: [item], bodies: ["1": small])
+        var options = ImportOptions(since: day, thumbnails: false)
+        #expect(!options.requireOriginal)
+        let resized = try await PhotoImporter.run(source: source, library: library, options: options)
+        #expect(resized.saved.first?.listedSize == full.count)
+        options.requireOriginal = true
+        let rejected = try await PhotoImporter.run(source: source, library: library, options: options)
+        #expect(rejected.saved.isEmpty && rejected.failures.count == 1)
+        source.bodies["1"] = full
+        let original = try await PhotoImporter.run(source: source, library: library, options: options)
+        #expect(original.saved.map(\.file) == ["A_2.JPG"])
+        let dir = library.folder(for: day)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("A.JPG")) == small)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("A_2.JPG")) == full)
+        let again = try await PhotoImporter.run(source: source, library: ImportLibrary(root: root), options: options)
+        #expect(again.plan.already == 1 && again.saved.isEmpty)
+        var unknown = item
+        unknown.size = nil
+        let noSize = try await PhotoImporter.importItems([unknown], from: source, into: library, options: options)
+        #expect(noSize.saved.isEmpty && noSize.failures.count == 1)
+    }
+
+    @Test("Missing, truncated and replaced local files don't suppress recovery or get overwritten")
+    func replacedCopy() async throws {
+        let fm = FileManager.default
+        let root = try TempDir.make("replacement")
+        defer { try? fm.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let jpeg = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024, seed: 1)
+        let item = ImportItem(id: "1", name: "A.JPG", size: jpeg.count, captured: CaptureTime.parsePTP(ptpDate(day)))
+        let source = ScriptedSource(items: [item], bodies: ["1": jpeg])
+        let options = ImportOptions(since: day)
+        var result = try await PhotoImporter.run(source: source, library: library, options: options)
+        let other = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024, seed: 2)
+        #expect(other.count == jpeg.count && other != jpeg)
+        for replacement: Data? in [other, Data(jpeg.prefix(54)), nil] {
+            let saved = try #require(result.saved.first)
+            let url = library.folder(for: day).appendingPathComponent(saved.file)
+            if let replacement { try replacement.write(to: url) } else { try fm.removeItem(at: url) }
+            result = try await PhotoImporter.run(source: source, library: library, options: options)
+            #expect(result.saved.count == 1 && result.plan.already == 0)
+            if let replacement { #expect(try Data(contentsOf: url) == replacement) }
+        }
+    }
+
+    @Test("Strict imports recheck the embedded time when the listing rounded the capture second")
+    func roundedListingTime() async throws {
+        let root = try TempDir.make("rounded-time")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let jpeg = SyntheticJPEG.make(dateTimeOriginal: exifDate(day, "12:00:31"))
+        let item = ImportItem(id: "1", name: "A.JPG", size: jpeg.count, captured: CaptureTime.parsePTP(ptpDate(day)))
+        let source = ScriptedSource(items: [item], bodies: ["1": jpeg])
+        var options = ImportOptions(since: day, thumbnails: false)
+        options.requireOriginal = true
+        let first = try await PhotoImporter.run(source: source, library: library, options: options)
+        let second = try await PhotoImporter.run(source: source, library: library, options: options)
+        #expect(first.saved.count == 1 && second.saved.isEmpty && second.failures.isEmpty)
+        #expect(try await library.manifest(for: day).files.count == 1)
+    }
+
+    @Test("Preserve adopted copies and older digest-free records when an original is requested")
+    func adoptedCopy() async throws {
+        let root = try TempDir.make("adopted-original")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let dir = library.folder(for: day)
+        let jpeg = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024, seed: 1)
+        let other = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 1024, seed: 2)
+        let item = ImportItem(id: "1", name: "A.JPG", size: jpeg.count, captured: CaptureTime.parsePTP(ptpDate(day)))
+        let source = ScriptedSource(items: [item], bodies: ["1": jpeg])
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try other.write(to: dir.appendingPathComponent("A.JPG"))
+        var options = ImportOptions(since: day, thumbnails: false)
+        let adopted = try await PhotoImporter.run(source: source, library: library, options: options)
+        #expect(adopted.plan.already == 1 && adopted.saved.isEmpty)
+        let records = try await library.manifest(for: day)
+        #expect(records.files.count == 1 && records.files[0].contentSHA256 == nil)
+        options.requireOriginal = true
+        let full = try await PhotoImporter.run(source: source, library: library, options: options)
+        #expect(full.saved.map(\.file) == ["A_2.JPG"])
+        #expect(full.saved.first?.contentSHA256?.count == 64)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("A.JPG")) == other)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("A_2.JPG")) == jpeg)
+    }
+
+    @Test("An ambiguous legacy transfer remains untouched and visible to the caller")
+    func retainLegacyPartial() async throws {
+        let root = try TempDir.make("legacy")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let jpeg = SyntheticJPEG.make(dateTimeOriginal: exifDate(day), payloadBytes: 4096)
+        let item = ImportItem(id: "ptp:34", name: "A.JPG", size: jpeg.count, captured: CaptureTime.parsePTP(ptpDate(day)))
+        let source = ScriptedSource(route: .usb, items: [item], bodies: [item.id: jpeg])
+        let legacy = library.incoming.appendingPathComponent("ptp_34-\(jpeg.count)-A.JPG.part")
+        let old = Data(repeating: 0xAA, count: 700)
+        try FileManager.default.createDirectory(at: library.incoming, withIntermediateDirectories: true)
+        try old.write(to: legacy)
+        let box = EventBox()
+        let result = try await PhotoImporter.run(source: source, library: library, options: .init(since: day), events: box.add)
+        #expect(result.saved.count == 1)
+        #expect(try Data(contentsOf: legacy) == old)
+        #expect(try Data(contentsOf: library.folder(for: day).appendingPathComponent("A.JPG")) == jpeg)
+        #expect(box.events.contains { if case .note(let text) = $0 { text.contains("older partial") } else { false } })
+        let normal = try await library.stagingURL(for: item)
+        let strict = try await library.stagingURL(for: item, route: .usb, requireOriginal: true)
+        let wireless = try await library.stagingURL(for: item, route: .wifi, requireOriginal: false)
+        #expect(Set([normal, strict, wireless]).count == 3)
+    }
+
+    #if os(macOS)
+    @Test @MainActor func requireOriginalCLI() throws {
+        let args = ImportCLI.Args(["import-usb", "--require-original"])
+        try args.validate()
+        #expect(try ImportCLI.options(args).requireOriginal)
+        #expect(throws: ImportError.self) {
+            try ImportCLI.Args(["import-wifi", "--require-original", "--thumbs-only"]).validate()
+        }
+    }
+    #endif
+}
+
+extension ImportIntegrityTests {
+    @Test func staleDescriptorCannotTruncatePublishedPhoto() throws {
+        let root = try TempDir.make("locked")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("photo.jpg")
+        let a = try PartialFile(destination: target, expected: 755, identity: ["test", "ptp:1", "original"])
+        let original = Data(repeating: 0xab, count: 755)
+        try a.append(original)
+        let b = try FileHandle(forUpdating: a.partURL)
+        defer { try? b.close() }
+        try a.finish()
+        let directory = try ImportDirectory.pin(root)
+        #expect(throws: ImportError.self) {
+            try PartialFile.lockPartial(b.fileDescriptor, parent: directory, name: a.partURL.lastPathComponent, target: target.lastPathComponent)
+        }
+        #expect(try Data(contentsOf: target) == original)
+    }
+
+    @Test func transferOwnerIncludesSourceHandleAndSize() throws {
+        let root = try TempDir.make("owner")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = ["camera", "ptp:1", "original"]
+        let original = Data(repeating: 0xaa, count: 700)
+        for (i, pair) in [(identity, 2048), (["other", "ptp:1", "original"], 1024),
+                          (["camera", "ptp:2", "original"], 1024)].enumerated() {
+            let target = root.appendingPathComponent("photo-\(i)")
+            let a = try PartialFile(destination: target, expected: 1024, identity: identity)
+            try a.append(original)
+            a.close()
+            let b = try PartialFile(destination: target, expected: pair.1, identity: pair.0)
+            #expect(b.resumedAt == 0)
+            #expect(a.partURL != b.partURL)
+            b.discard()
+            #expect(try Data(contentsOf: a.partURL) == original)
+        }
+    }
+
+    @Test func substitutedDayCannotRedirectPublication() async throws {
+        let root = try TempDir.make("day")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        let library = ImportLibrary(root: root.appendingPathComponent("library"))
+        let item = ImportItem(id: "file", name: "A.RAF", size: 4)
+        let staged = try await library.stagingURL(for: item)
+        let bytes = Data([1, 2, 3, 4])
+        try bytes.write(to: staged)
+        let folder = library.folder(for: day)
+        let outside = root.appendingPathComponent("external")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let provider = try SourceDownload(destination: folder.appendingPathComponent("copy"))
+        try bytes.write(to: provider.file)
+        try fm.moveItem(at: folder, to: root.appendingPathComponent("old"))
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: folder, withDestinationURL: outside)
+        #expect(throws: ImportError.self) { try provider.publish() }
+        await #expect(throws: ImportError.self) {
+            try await library.commit(staged: staged, item: item, fileName: item.name, day: day,
+                                     captured: nil, route: .folder, camera: nil)
+        }
+        #expect(try fm.contentsOfDirectory(atPath: outside.path).isEmpty)
+        #expect(try Data(contentsOf: staged) == bytes)
+    }
 }

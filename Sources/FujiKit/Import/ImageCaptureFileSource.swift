@@ -29,6 +29,11 @@ public final class ImageCaptureFileSource: PhotoSource {
 
     private let browser = ICDeviceBrowser()
     private var proxy: FileSourceProxy?
+    private var deviceProxy: FileSourceProxy?
+    private let devices = USBDeviceLifecycle<ICCameraDevice>()
+    private var opening = false
+    private var closing = false
+    private var closeRequired = false
     private var camera: ICCameraDevice?
     private var files: [String: ICCameraFile] = [:]
     private var started = false
@@ -50,17 +55,23 @@ public final class ImageCaptureFileSource: PhotoSource {
     deinit {
         let cam = camera
         if !started, cam == nil { return }
-        let box = UncheckedBox((browser, cam, proxy))
+        let box = UncheckedBox((browser, cam, proxy, deviceProxy))
         DispatchQueue.main.async {
-            box.value.1?.delegate = nil
+            if box.value.1?.delegate === box.value.3 { box.value.1?.delegate = nil }
             box.value.0.delegate = nil
             box.value.0.stop()
-            _ = box.value.2
+            withExtendedLifetime(box) {}
         }
     }
 
     /// Find the Fujifilm camera, open a session, wait for the catalog.
     public func connect() async throws {
+        guard !opening, !closing, sessionOpen || !closeRequired else {
+            throw ImportError.link("Finish closing the previous USB session before connecting.")
+        }
+        opening = true
+        defer { opening = false }
+        try Task.checkCancellation()
         if !started {
             started = true
             let p = FileSourceProxy(owner: self)
@@ -71,32 +82,37 @@ public final class ImageCaptureFileSource: PhotoSource {
             browser.start()
             emit("browsing for USB cameras")
         }
+        let generation = devices.generation
         if camera == nil { _ = await deviceSignal.wait(timeout: deviceTimeout) }
+        try Task.checkCancellation()
         guard let camera else {
             let seen = others.isEmpty ? "" : " (saw only: \(others.joined(separator: ", ")))"
             throw ImportError.noCamera(
                 "No Fujifilm camera on USB\(seen). Camera on, CONNECTION MODE › USB CARD READER, USB POWER SUPPLY/COMM SETTING › AUTO, and a data cable (not charge-only).")
         }
+        try checkSession(generation)
         #if os(iOS)
         if browser.contentsAuthorizationStatus != .authorized {
-            let status = await withCheckedContinuation { (cont: CheckedContinuation<ICAuthorizationStatus, Never>) in
-                browser.requestContentsAuthorization { @Sendable s in cont.resume(returning: s) }
+            let allowed: Bool = try await request(timeout: deviceTimeout, description: "requesting camera access") { reply in
+                browser.requestContentsAuthorization { @Sendable status in reply(.success(status == .authorized)) }
             }
-            guard status == .authorized else { throw ImportError.notAuthorized("Allow this app to read the camera’s photos in Settings.") }
+            try checkSession(generation)
+            guard allowed else { throw ImportError.notAuthorized("Allow this app to read the camera’s photos in Settings.") }
         }
         #endif
         if !sessionOpen {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-                let once = OnceFlag()
+            attachDelegate(to: camera)
+            let _: Void = try await request(timeout: .seconds(20), description: "opening the USB session") { reply in
+                closeRequired = true
                 camera.requestOpenSession(options: [:]) { @Sendable error in
-                    guard once.claim() else { return }
-                    if let error { cont.resume(throwing: ImportError.link("couldn't open a USB session: \(error.localizedDescription)")) } else { cont.resume() }
-                }
-                Task {
-                    try? await Task.sleep(for: .seconds(20))
-                    if once.claim() { cont.resume(throwing: ImportError.timeout("opening the USB session")) }
+                    if let error {
+                        reply(.failure(.transport("couldn't open a USB session: \(error.localizedDescription)")))
+                    } else {
+                        reply(.success(()))
+                    }
                 }
             }
+            try checkSession(generation)
             sessionOpen = true
             emit("session open on \(camera.name ?? "camera")")
         }
@@ -111,6 +127,8 @@ public final class ImageCaptureFileSource: PhotoSource {
             }
             let ready = await readySignal.wait(timeout: catalogTimeout)
             progress.cancel()
+            try checkSession(generation)
+            try Task.checkCancellation()
             emit(ready ? "card listed in \(ContinuousClock.now - t0)" : "card still listing after \(catalogTimeout); going ahead with \(camera.mediaFiles?.count ?? 0) files")
         }
     }
@@ -119,7 +137,7 @@ public final class ImageCaptureFileSource: PhotoSource {
 
     public func list(hint: ListHint) async throws -> [ImportItem] {
         if camera == nil || !sessionOpen { try await connect() }
-        guard let camera else { throw ImportError.noCamera("The camera went away.") }
+        guard let camera, sessionOpen else { throw ImportError.noCamera("The camera went away.") }
         var out: [ImportItem] = []
         var seen = Set<ObjectIdentifier>()
         func add(_ f: ICCameraFile) {
@@ -142,10 +160,10 @@ public final class ImageCaptureFileSource: PhotoSource {
 
     public func thumbnail(for item: ImportItem) async throws -> Data? {
         let f = try file(item)
-        return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+        return try await request(timeout: .seconds(60), description: "reading a USB thumbnail") { reply in
             // A missing preview never stops the import.
             f.requestThumbnailData(options: [.imageSourceThumbnailMaxPixelSize: 320]) { @Sendable data, error in
-                cont.resume(returning: error == nil ? data : nil)
+                reply(.success(error == nil ? data : nil))
             }
         }
     }
@@ -153,9 +171,9 @@ public final class ImageCaptureFileSource: PhotoSource {
     public func read(_ item: ImportItem, offset: Int, length: Int) async throws -> Data? {
         try SourceDownload.checkRange(offset: offset, length: length)
         let f = try file(item)
-        return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+        return try await request(timeout: .seconds(60), description: "reading USB photo data") { reply in
             f.requestReadData(atOffset: off_t(offset), length: off_t(length)) { @Sendable data, error in
-                cont.resume(returning: error == nil ? data : nil)
+                reply(.success(error == nil ? data : nil))
             }
         }
     }
@@ -172,25 +190,21 @@ public final class ImageCaptureFileSource: PhotoSource {
         ]
         // Generous: 25 MB JPEGs / 50 MB RAFs at USB speeds take a second or two; a stuck request shouldn't hang forever.
         let limit = Duration.seconds(60 + (item.size ?? 0) / 1_000_000)
-        let saved: String = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, any Error>) in
-            let once = OnceFlag()
-            let box = UncheckedBox(options)
-            let transfer = f.requestDownload(options: box.value) { @Sendable filename, error in
-                guard once.claim() else { return }
-                if let error {
-                    // One file failing is reported and skipped; an unplugged camera shows up as a timeout or on the next file.
-                    cont.resume(throwing: ImportError.incomplete("download of \(item.name) failed: \(error.localizedDescription)"))
-                } else {
-                    cont.resume(returning: filename ?? destination.lastPathComponent)
+        let generation = devices.generation
+        var transfer: Progress?
+        let saved: String?
+        do {
+            let failure: String?
+            (saved, failure) = try await request(timeout: limit, description: "downloading \(item.name) over USB") { reply in
+                transfer = f.requestDownload(options: options) { @Sendable filename, error in
+                    reply(.success((filename, error?.localizedDescription)))
                 }
             }
-            Task {
-                try? await Task.sleep(for: limit)
-                if once.claim() {
-                    transfer?.cancel()
-                    cont.resume(throwing: ImportError.timeout("downloading \(item.name) over USB"))
-                }
-            }
+            try checkSession(generation)
+            if let failure { throw ImportError.incomplete("download of \(item.name) failed: \(failure)") }
+        } catch {
+            transfer?.cancel()
+            throw error
         }
         let size = try staged.publish(savedAs: saved, expectedSize: item.size)
         progress(size, item.size)
@@ -198,9 +212,13 @@ public final class ImageCaptureFileSource: PhotoSource {
     }
 
     public func close() async {
-        guard let camera, sessionOpen else { return }
-        sessionOpen = false
-        catalogReady = false
+        guard !closing else { return }
+        closing = true
+        defer { closing = false }
+        let wasOpen = closeRequired
+        devices.invalidate()
+        clearSession()
+        guard let camera, wasOpen else { return }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let once = OnceFlag()
             camera.requestCloseSession(options: [:]) { @Sendable _ in if once.claim() { cont.resume() } }
@@ -214,13 +232,36 @@ public final class ImageCaptureFileSource: PhotoSource {
 
     // MARK: Internals
 
+    private func checkSession(_ generation: UInt64) throws {
+        guard camera != nil, generation == devices.generation else {
+            throw ImportError.link("USB camera or session changed. Reopen and refresh the card listing.")
+        }
+    }
+
+    private func request<T: Sendable>(
+        timeout: Duration, description: String,
+        start: (@escaping @Sendable (Result<T, CameraError>) -> Void) -> Void
+    ) async throws -> T {
+        let generation = devices.generation
+        do {
+            let value = try await devices.request(timeout: timeout, description: description, start: start)
+            try checkSession(generation)
+            return value
+        } catch CameraError.timeout(let what) {
+            throw ImportError.timeout(what)
+        } catch let error as CameraError {
+            throw ImportError.link(error.description)
+        }
+    }
+
     private func file(_ item: ImportItem) throws -> ICCameraFile {
+        guard sessionOpen else { throw ImportError.link("Reopen and refresh the card listing.") }
         guard let f = files[item.id] else { throw ImportError.invalid("\(item.name) isn't on this camera's list") }
         return f
     }
 
     fileprivate func deviceAdded(_ device: ICDevice) {
-        guard camera == nil, let found = device as? ICCameraDevice else { return }
+        guard started, let found = device as? ICCameraDevice else { return }
         let name = found.name ?? "camera"
         let fuji = Int(found.usbVendorID) == PTP.fujifilmVendorID
             || name.uppercased().contains("FUJIFILM") || name.uppercased().contains("X100")
@@ -230,26 +271,57 @@ public final class ImageCaptureFileSource: PhotoSource {
             emit("ignoring \(name) (vendor 0x\(String(found.usbVendorID, radix: 16)))")
             return
         }
+        if devices.add(found) { select(found) }
+    }
+
+    fileprivate func accepts(_ source: FileSourceProxy) -> Bool {
+        started && (source === proxy || source === deviceProxy)
+    }
+
+    private func attachDelegate(to device: ICCameraDevice) {
+        let fresh = FileSourceProxy(owner: self)
+        device.delegate = fresh
+        deviceProxy = fresh
+    }
+
+    private func select(_ found: ICCameraDevice) {
+        let name = found.name ?? "camera"
         camera = found
         cameraName = found.name
-        found.delegate = proxy
+        attachDelegate(to: found)
         emit("found \(name) (vendor 0x\(String(found.usbVendorID, radix: 16)) product 0x\(String(found.usbProductID, radix: 16)))")
         deviceSignal.fireAll()
     }
 
-    fileprivate func deviceRemoved(_ device: ICDevice) {
-        guard let camera, device == camera else { return }
-        removalCount += 1
-        emit("camera unplugged")
-        self.camera = nil
+    private func clearSession() {
+        closeRequired = false
         sessionOpen = false
         catalogReady = false
-        files = [:]
+        files.removeAll()
+        deviceSignal.fireAll()
         readySignal.fireAll()
     }
 
+    fileprivate func deviceRemoved(_ device: ICDevice) {
+        guard let removed = device as? ICCameraDevice, devices.remove(removed) else { return }
+        removalCount += 1
+        emit("camera unplugged")
+        if removed.delegate === deviceProxy { removed.delegate = nil }
+        deviceProxy = nil
+        camera = nil
+        cameraName = nil
+        clearSession()
+        if let next = devices.selected { select(next) }
+    }
+
+    fileprivate func sessionClosed(_ device: ICDevice) {
+        guard device === camera else { return }
+        devices.invalidate()
+        clearSession()
+    }
+
     fileprivate func catalogComplete(_ device: ICDevice) {
-        guard let camera, device == camera else { return }
+        guard device === camera, !closing, closeRequired else { return }
         catalogReady = true
         readySignal.fireAll()
     }
@@ -266,7 +338,7 @@ private final class FileSourceProxy: NSObject, ICDeviceBrowserDelegate, ICCamera
         let box = UncheckedBox(device)
         let owner = owner
         Task { @MainActor in
-            guard let owner else { return }
+            guard let owner, owner.accepts(self) else { return }
             body(owner, box.value)
         }
     }
@@ -275,7 +347,7 @@ private final class FileSourceProxy: NSObject, ICDeviceBrowserDelegate, ICCamera
     func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) { hop(device) { $0.deviceRemoved($1) } }
     func didRemove(_ device: ICDevice) { hop(device) { $0.deviceRemoved($1) } }
     func device(_ device: ICDevice, didOpenSessionWithError error: (any Error)?) {}
-    func device(_ device: ICDevice, didCloseSessionWithError error: (any Error)?) {}
+    func device(_ device: ICDevice, didCloseSessionWithError error: (any Error)?) { hop(device) { $0.sessionClosed($1) } }
     func deviceDidBecomeReady(withCompleteContentCatalog device: ICCameraDevice) { hop(device) { $0.catalogComplete($1) } }
     func cameraDevice(_ camera: ICCameraDevice, didAdd items: [ICCameraItem]) {}
     func cameraDevice(_ camera: ICCameraDevice, didRemove items: [ICCameraItem]) {}

@@ -79,6 +79,21 @@ enum CLI {
                     positional.append(a)
                 }
             }
+
+            // Even a read can open USB, scan Bluetooth or move the slot cursor.
+            // Never silently ignore an offline or redacted-output request.
+            if flags.contains("--rehearse"), ![
+                "info", "ble-check", "props", "set", "look-live", "look-restore", "map-codes",
+                "import-wifi", "qualify-guide", "qualify-usb", "rawconv", "develop", "shoot",
+            ].contains(command) {
+                parseError = .invalid("This command has no rehearsal. No camera opened.")
+            } else if flags.contains(where: { $0.hasPrefix("--rehearse=") || $0.hasPrefix("--report=") }) ||
+                      (flags.contains("--report") && command != "info") {
+                parseError = .invalid("Use info --report [--rehearse] to preview an identification report.")
+            } else if command == "info", !positional.isEmpty || !flags.isSubset(of: ["--json", "--report", "--rehearse", "--verbose"]) ||
+                      !Set(values.keys).isSubset(of: ["--timeout", "--catalog", "--backups"]) {
+                parseError = .invalid("Use info [--json] or info --report [--rehearse]. No camera opened.")
+            }
         }
 
         var verbose: Bool { flags.contains("--verbose") }
@@ -191,6 +206,7 @@ enum CLI {
         fuji <command> [options]
           --version, -V              print the fuji version
           info [--json]              model, firmware, USB mode, slot editing yes/no
+          info --report [--rehearse]  private preview of an allowlisted USB identification report
           show [backup.json] [--recipes] [--json]
                                      print C1-C7 (live or from a backup JSON), or export clean Recipe[] JSON with --recipes
           extract <photo.jpg|raf> [--name "X"] [--json | --recipe]
@@ -216,6 +232,8 @@ enum CLI {
                                      back up C1–C7, change only these settings of C<N> (recipe keys, e.g.
                                      white_balance=Auto), read back, print before → after and the undo (set --help)
           restore <file> [--slot N]  put a slot backup back
+          restore <file> --slot N \(USBQualification.flag) [--record old.json]
+                                     recover only the tested slot with its private receipt or older native record
           settings-get [file]        download the whole-camera settings file (FUJIFILMX-BACKUP)
           settings-put <file> --i-understand-this-overwrites-every-setting   [--dry-run: show, send nothing]
           rename --slot N --name "X"  change only C<N>'s name (prints the undo command)
@@ -322,6 +340,10 @@ enum CLI {
     }
 
     static func info(_ o: Options) async throws {
+        if o.flags.contains("--report") || o.flags.contains("--rehearse") {
+            try await identificationReport(o)
+            return
+        }
         let asJSON = o.flags.contains("--json")
         // Read-only probe: must report bodies without slot editing too (README: older bodies run `fuji info --json`).
         try await withCamera(o, quiet: asJSON, requireSlotEditing: false) { cam in
@@ -495,14 +517,15 @@ enum CLI {
 
     /// A saved file is only an undo if restore will accept it for every target.
     static func requireUndo(_ backup: SlotBackup, for targets: [Int]) throws {
-        guard backup.serial?.isEmpty == false, backup.firmware?.isEmpty == false, !backup.model.isEmpty else {
+        guard backup.hasCameraIdentity else {
             throw CameraError.invalid("The camera identity is incomplete. Nothing was written.")
         }
         try SlotBackup.validateTargets(backup.slots.map(\.slot), protected: [])
         for target in targets {
-            guard let entry = backup.slots.first(where: { $0.slot == target }), entry.isComplete(for: backup.model) else {
+            guard let entry = backup.slots.first(where: { $0.slot == target }) else {
                 throw CameraError.invalid("Could not back up C\(target) for restore. Nothing was written.")
             }
+            try entry.requireLosslessRestore(for: backup.model)
         }
     }
 
@@ -590,16 +613,14 @@ enum CLI {
 
     /// Write a whole day plan (a single recipe, bare array, {"looks":[…]}, or {"plan":{"looks":[…]}}) into C1…CN
     /// or specific target slots (`--slot` / `--slots`) while refusing to overwrite `--protect` slots.
-    static func load(_ o: Options) async throws {
+    static func load(_ o: Options, transport: (any PTPTransport)? = nil) async throws {
         try rejectUnknownFlags(o, allowed: ["--dry-run", "--slot", "--slots", "--protect", "--json"])
         guard o.positional.count == 1, let file = o.positional.first else { throw CameraError.invalid("load needs one plan .json") }
         guard o.values["--slots"] == nil || o.values["--slot"] == nil else {
             throw CameraError.invalid("Choose either --slot or --slots. Nothing was written.")
         }
-        let parsed = try SlotDiff.parseRecipes(from: Data(contentsOf: URL(fileURLWithPath: file)), pathLabel: file)
-        guard !parsed.isEmpty else { throw CameraError.invalid("plan has no looks") }
-        guard parsed.count <= 7 else { throw CameraError.invalid("plan has \(parsed.count) looks; at most 7 custom slots exist. Nothing was written.") }
-        let looks = parsed
+        let looks = try SlotDiff.parseRecipes(from: Data(contentsOf: URL(fileURLWithPath: file)),
+                                              pathLabel: file, rejectOverflow: true)
         for look in looks { try look.validate() }
 
         let targetSlots: [Int]
@@ -641,7 +662,7 @@ enum CLI {
                 print("C\(p.slot) \"\(p.look.slotName)\" — \(p.look.filmSim.rawValue), \(p.look.dynamicRange.rawValue), WB \(p.look.whiteBalance.rawValue) R\(p.look.wbShiftR) B\(p.look.wbShiftB), H\(p.look.highlight) S\(p.look.shadow) C\(p.look.color)")
             }
         }
-        try await withCamera(o, quiet: asJSON) { cam in
+        try await withCamera(o, quiet: asJSON, transport: transport) { cam in
             try await requireVerifiedWrites(cam)
             let model = await cam.model
             for look in looks { try look.validate(for: model) }
@@ -675,7 +696,7 @@ enum CLI {
     }
 
     static func restore(_ o: Options, transport: (any PTPTransport)? = nil) async throws {
-        try rejectUnknownFlags(o, allowed: ["--slot", USBQualification.flag])
+        try rejectUnknownFlags(o, allowed: ["--slot", "--record", USBQualification.flag])
         let only = try o.values["--slot"].map { raw in
             guard let slot = Int(raw), (1...7).contains(slot) else {
                 throw CameraError.invalid("Invalid --slot '\(raw)' (expected 1–7). Nothing was written.")
@@ -683,7 +704,16 @@ enum CLI {
             return slot
         }
         guard o.positional.count == 1, let file = o.positional.first else { throw CameraError.invalid("restore needs one backup file") }
-        let backup = try ProjectInput.backup(file)
+        let path = (file as NSString).expandingTildeInPath
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
+        let backup = try SlotBackup.decode(bytes)
+        let recovery = o.flags.contains(USBQualification.flag)
+            && CameraCompatibility.usbWriteStatus(model: backup.model, firmware: backup.firmware) == .readOnly
+        if recovery {
+            try QualificationRecovery.check(backup, bytes: bytes, path: path, slot: only, recordPath: o.values["--record"])
+        } else if o.values["--record"] != nil {
+            throw CameraError.invalid("--record is only for interrupted qualification on unverified firmware.")
+        }
         try SlotBackup.validateTargets(backup.slots.map(\.slot), protected: [])
         let slots = backup.slots.filter { only == nil || $0.slot == only }
         guard !slots.isEmpty else { throw CameraError.invalid("no matching slots in \(file)") }
@@ -694,16 +724,27 @@ enum CLI {
         try await withCamera(o, transport: transport) { cam in
             let info = await cam.deviceInfo
             try CameraCompatibility.requireUSBWrite(model: info.model, firmware: info.deviceVersion,
-                                                    qualifying: o.flags.contains(USBQualification.flag))
+                                                    qualifying: recovery)
             try backup.requireSameCamera(as: SlotBackup(model: info.model, serial: info.serialNumber, firmware: info.deviceVersion, slots: []))
             // Save current slots before overwriting so even `fuji restore` is reversible (docs/SAFETY.md).
             let t = ContinuousClock.now
             let before = try await cam.backup()
             try requireUndo(before, for: slots.map(\.slot))
+            if recovery {
+                try USBQualification.requireRestorableBank(before, target: backup.slots.count)
+            }
             let beforePath = try save(before, to: "\(o.backupsDir)/slots-before-restore-\(SlotBackup.fileStamp()).json", o)
             print("backed up \(before.slots.count) current slots in \(ms(since: t)) → \(beforePath)")
             let reports = try await cam.restore(slots, checking: before.slots)
             guard reports.allSatisfy(\.isClean) else { throw CameraError.invalid("Restore incomplete. See above and compare with \(beforePath).") }
+            if recovery {
+                var expected = before.slots
+                expected[expected.count - 1] = slots[0]
+                let differences = USBQualification.differences(expected, try await cam.readExistingSlots())
+                guard differences.isEmpty else {
+                    throw CameraError.invalid("Recovery not verified. Inspect \(differences.joined(separator: ", ")) against \(beforePath).")
+                }
+            }
             print("restored cleanly")
         }
     }
@@ -764,7 +805,8 @@ enum CLI {
             try requireUndo(backup, for: [slot])
             let path = try save(backup, to: nil, o)
             print("undo: fuji restore \(path) --slot \(slot)")
-            let (old, now) = try await cam.renameSlot(slot, to: name)
+            guard let original = backup.slots.first(where: { $0.slot == slot }) else { throw CameraError.invalid("Missing C\(slot)") }
+            let (old, now) = try await cam.renameSlot(slot, to: name, checking: original)
             print(now == name ? "C\(slot): \"\(old)\" → \"\(now)\" (read back OK)" : "C\(slot): wrote \"\(name)\" but it reads back \"\(now)\"")
         }
     }

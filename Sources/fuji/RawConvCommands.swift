@@ -5,6 +5,7 @@
 import CryptoKit
 import FujiKit
 import Foundation
+import Synchronization
 
 @MainActor
 enum RawConvCLI {
@@ -22,7 +23,7 @@ enum RawConvCLI {
           --start 0|1|both         D183 value that starts a render: 0 = preview conversion (the shot's own
                                    size; default), 1 = full conversion (honours image_size, e.g. "M" = 5472 px)
           --thumb                  download only the camera's small preview of each render (GetThumb), falls back to full
-          --repeat N               render the list N times (timing / wedge test); files kept for pass 1 unless --keep-repeats
+          --repeat N               render the list N times (timing / wedge test); only identical repeats share a file unless --keep-repeats
           --exposure-index 4|5     where exposure bias lives in D185 (full map: 5; only needed with --layout filmkit)
           --layout full|filmkit|layout.json   D185 field map: full = the complete 29-field map (not yet tried on the camera),
                                    filmkit = the indices verified on an X100VI (default), or a JSON of indices (keys as in renders.json)
@@ -100,7 +101,7 @@ enum RawConvCLI {
         }
     }
 
-    static func run(_ argv: [String]) async throws {
+    static func run(_ argv: [String], rehearsalCamera: FakeRawConvCamera? = nil) async throws {
         let a = try Args(argv)
         if a.flags.contains("--help") || a.flags.contains("-h") { print(usage); return }
 
@@ -217,7 +218,7 @@ enum RawConvCLI {
             cfg.model = rafModel
             cfg.pollsUntilReady = 3
             if let jpg = RAFHeader.embeddedJPEG(raf) { cfg.renderBytes = jpg; cfg.thumbBytes = jpg }
-            transport = FakeRawConvCamera(config: cfg)
+            transport = rehearsalCamera ?? FakeRawConvCamera(config: cfg)
             print("REHEARSAL: fake camera, nothing leaves this Mac and nothing is rendered")
         } else {
             let ic = ImageCaptureTransport(catalogTimeout: .seconds(a.int("--catalog") ?? 15))
@@ -259,29 +260,31 @@ enum RawConvCLI {
                               pass: pass, keep: pass == 1 || keepRepeats)
                 let tag = job.variant.name + (starts.count > 1 ? " d183=\(job.start.rawValue)" : "") + (passes > 1 ? " #\(job.pass)" : "")
                 var rec = RenderManifest.Record(variant: job.variant, pass: job.pass, thumbnail: thumb, startValue: job.start.rawValue)
+                // Keep the receipt even if the post-save object check or cleanup fails.
+                let saved = Mutex<RenderManifest.Record?>(nil)
+                let first = job.keep ? nil : manifest.variants[i % perPass]
                 do {
                     let patch = try D185Patch.apply(job.variant.settings, to: base, layout: layout)
-                    let r = try await conv.renderForExport(profile: patch.profile, start: job.start, thumbnail: thumb) { bytes, usedThumb in
-                        if job.keep {
-                            let file = job.file(name, both: starts.count > 1, thumbnail: usedThumb, rehearse: rehearse,
-                                                kind: RenderedImageKind(sniffing: bytes))
-                            try folder.saveNew(bytes, as: file)
-                        }
-                    }
                     rec.changes = patch.changes
                     rec.notes = patch.notes
+                    let planned = rec
+                    let r = try await conv.renderForExport(profile: patch.profile, start: job.start, thumbnail: thumb) { bytes, usedThumb in
+                        var record = planned
+                        let kind = RenderedImageKind(sniffing: bytes)
+                        let file = job.file(name, both: starts.count > 1, thumbnail: usedThumb, rehearse: rehearse, kind: kind)
+                        let reusable = first?.thumbnail == usedThumb && first?.imageKind == kind
+                        record.file = try folder.saveRender(bytes, as: file, reusing: reusable ? first?.file : nil)
+                        record.bytes = bytes.count
+                        record.imageKind = kind
+                        record.thumbnail = usedThumb
+                        record.sha256 = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                        if let size = JPEGSize.of(bytes) { record.width = size.width; record.height = size.height }
+                        saved.withLock { $0 = record }
+                    }
+                    rec = saved.withLock { $0 } ?? rec
                     rec.steps = r.steps
                     rec.totalMs = r.totalMs
-                    rec.bytes = r.data.count
-                    rec.imageKind = r.kind
-                    rec.thumbnail = r.thumbnail
-                    rec.sha256 = SHA256.hash(data: r.data).map { String(format: "%02x", $0) }.joined()
-                    if let size = JPEGSize.of(r.data) { rec.width = size.width; rec.height = size.height }
-                    if job.keep {
-                        rec.file = job.file(name, both: starts.count > 1, thumbnail: r.thumbnail, rehearse: rehearse, kind: r.kind)
-                    }
-                    if r.steps.contains(where: { $0.name == "delete unconfirmed" }) {
-                        manifest.variants.append(rec)
+                    if r.cleanupUnconfirmed {
                         throw CameraError.invalid("Render saved. Camera cleanup was not confirmed. Inspect the camera before continuing.")
                     }
                     var line = "[\(i + 1)/\(total)] \(tag): " + r.steps.map(\.line).joined(separator: " · ")
@@ -294,32 +297,27 @@ enum RawConvCLI {
                         print("        changed: " + patch.changes.map { "[\($0.index)] \($0.field) \($0.from)→\($0.to)" }.joined(separator: ", "))
                     }
                     for n in patch.notes { print("        note: \(n)") }
-                } catch let e as RawConvError {
-                    rec.error = e.description
+                } catch {
+                    if rec.file == nil, let durable = saved.withLock({ $0 }) { rec = durable }
+                    rec.error = String(describing: error)
                     manifest.variants.append(rec)
-                    if e.isWedge {
-                        manifest.aborted = e.description
-                        manifest.timing = .from(upload: manifest.upload, records: manifest.variants)
-                        try folder.saveNew(manifest.jsonData(), as: "renders.json")
-                        print("[\(i + 1)/\(total)] \(tag): WEDGED. Saved what was done: \(manifestURL.path)")
-                        await conv.disconnect()
-                        throw e
-                    }
-                    // A refused profile is a definite pre-trigger failure. Other failures
-                    // can leave a pending conversion or unusable connection.
-                    guard case .refused("the RAW-conversion profile (D185)", _, _) = e else { throw e }
-                    print("[\(i + 1)/\(total)] \(tag): FAILED: \(e.description)")
+                    // Only a definite pre-trigger refusal may advance to the next look.
+                    guard await conv.safelyRejectedProfile(error) else { throw error }
+                    print("[\(i + 1)/\(total)] \(tag): FAILED: \(error)")
                     continue
                 }
                 manifest.variants.append(rec)
             }
         } catch {
-            if manifest.aborted == nil {
-                manifest.aborted = "\(error)"
-                manifest.timing = .from(upload: manifest.upload, records: manifest.variants)
-                try? folder.saveNew(manifest.jsonData(), as: "renders.json")
-            }
             await conv.disconnect()
+            manifest.aborted = String(describing: error)
+            manifest.timing = .from(upload: manifest.upload, records: manifest.variants)
+            let reason = String(describing: error)
+            do {
+                try folder.saveNew(manifest.jsonData(), as: "renders.json")
+            } catch {
+                throw CameraError.invalid("\(reason) Also could not save renders.json (\(error)). Inspect the output directory.")
+            }
             throw error
         }
         await conv.disconnect()

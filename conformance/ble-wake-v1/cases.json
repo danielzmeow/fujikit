@@ -1,0 +1,9 @@
+[
+  {"case":"stale up, then silence","events":["0180","launch"],"want":{"state":"unconfirmed","launches":1,"delaysMs":[]}},
+  {"case":"stale busy, then launching","events":["0080","launch","0280","0280","0180"],"want":{"state":"launched","launches":1,"delaysMs":[]}},
+  {"case":"launching until timeout","events":["launch","0280"],"want":{"state":"unconfirmed","launches":1,"delaysMs":[]}},
+  {"case":"one legacy busy","events":["launch","00","01"],"want":{"state":"launched","launches":2,"delaysMs":[200]}},
+  {"case":"second retry succeeds","events":["launch","0080","0280","0080","0180"],"want":{"state":"launched","launches":3,"delaysMs":[200,200]}},
+  {"case":"third busy wins over late up","events":["launch","00","0000","0080","0180"],"want":{"state":"busy","launches":3,"delaysMs":[200,200]}},
+  {"case":"reserved transfer","events":["launch","0380"],"want":{"state":"launched","launches":1,"delaysMs":[]}}
+]

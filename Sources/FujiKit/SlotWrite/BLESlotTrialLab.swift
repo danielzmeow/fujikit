@@ -110,7 +110,7 @@ public enum BLESlotTrialLab {
         let original: FujiSettingsFile
         do { original = try FujiSettingsFile(baseline) } catch { throw Refusal("baseline: \(error)") }
         let identity = BackupIdentity(baseline)
-        guard identity.model == FujiSettingsFile.model, !identity.serial.isEmpty else {
+        guard identity.model == FujiSettingsFile.model, identity.hasCameraIdentity else {
             throw Refusal("the baseline does not identify an X100VI body")
         }
         let patch: FujiSettingsFile.LookPatch

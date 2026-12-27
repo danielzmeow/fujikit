@@ -217,7 +217,7 @@ public enum ExifReader {
     /// Reads EXIF directly from a file URL without loading the full image into memory. For a `.RAF`, follows the
     /// header pointer at byte 84 directly to the embedded JPEG's APP1 segment.
     public static func read(url: URL) -> ExifInfo? {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard let h = try? ImportDirectory.readFile(at: url) else { return nil }
         defer { try? h.close() }
         guard let head = try? h.read(upToCount: 65_536) else { return nil }
         if let range = rafEmbeddedJPEG(head) {

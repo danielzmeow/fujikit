@@ -8,7 +8,7 @@
 //      (Grain Off: 1 written, 1/6/7 read; nothing else may differ, and C7's unwritten properties must not move);
 //      with `full`, the same write-and-read-back once per film simulation, white balance, grain and chrome value;
 //   3. C7 put back exactly from that backup (FujiCamera.restore, the path fuji restore uses);
-//   4. every slot read again and compared with the backup byte for byte;
+//   4. every slot read again and compared with the backup, allowing only equivalent Grain Off codes;
 //   5. an evidence record holding outcomes only (no serial, no slot bytes), for an Add Camera issue.
 // The restart check is `restartCheck`, run twice: the first run checks the camera still equals the backup and writes
 // the test look into C7 again; the camera is switched off and on; the second run finds C7 exactly as written and
@@ -225,9 +225,29 @@ public enum USBQualification {
         return Identity(model: model, firmware: firmware, info: info, verified: status == .verified)
     }
 
+    // Do not touch a slot whose undo would itself fail the restore preflight.
+    package static func requireRestorableBank(_ backup: SlotBackup, target: Int) throws {
+        guard (1...7).contains(target), backup.slots.map(\.slot) == Array(1...target),
+              (CameraCompatibility.knownSlotCount(model: backup.model) ?? target) == target,
+              backup.hasCameraIdentity,
+              BLESlotWriter.normalizeFirmware(backup.firmware) != nil else {
+            throw CameraError.invalid("Qualification needs a complete bank and exact camera identity. Nothing was written.")
+        }
+        try backup.slots[target - 1].requireLosslessRestore(for: backup.model)
+        for slot in backup.slots where !slot.isComplete(for: backup.model) {
+            throw CameraError.invalid("C\(slot.slot) could not be fully backed up on this firmware. Nothing was written.")
+        }
+    }
+
     // MARK: The bar
 
     /// Steps 1–5. Throws only before anything is written; once the write has begun, every failure is in the record.
+    /// - Parameter cam: Connected camera for this supervised qualification.
+    /// - Parameter look: Test recipe adapted for the selected model.
+    /// - Parameter qualifyUnverifiedFirmware: Explicit owner opt-in for supported qualification candidates only.
+    /// - Parameter host: Operating system and version for the evidence record. Omit personal identifiers.
+    /// - Parameter date: Observation date in YYYY-MM-DD format.
+    /// - Parameter log: Local progress messages. Keep paths and camera details private.
     /// - Parameter full: after the test look, also write and read back each film simulation, white balance, grain and
     ///   chrome value into the same slot (`Record.coverage`). It never changes `result`, which the four checks decide.
     /// - Parameter keepBackup: durably saves exactly `data` (the backup's JSON) privately and returns where; it must
@@ -237,22 +257,25 @@ public enum USBQualification {
         date: String = String(SlotBackup.timestamp().prefix(10)),
         keepBackup: @Sendable (SlotBackup, Data) throws -> String, log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> Outcome {
+        try await cam.withExclusiveWorkflow { owner in
+            try await runReserved(cam, owner: owner, look: look, full: full, qualifyUnverifiedFirmware: qualifyUnverifiedFirmware,
+                                  host: host, date: date, keepBackup: keepBackup, log: log)
+        }
+    }
+
+    private static func runReserved(
+        _ cam: FujiCamera, owner: UUID, look: Recipe, full: Bool, qualifyUnverifiedFirmware: Bool, host: String,
+        date: String, keepBackup: @Sendable (SlotBackup, Data) throws -> String, log: @Sendable (String) -> Void
+    ) async throws -> Outcome {
         let id = try await admit(cam, qualifyUnverifiedFirmware: qualifyUnverifiedFirmware)
         let look = adapted(look, model: id.model)
         try CameraCompatibility.requireRecipe(look, model: id.model)
         log("\(id.model) " + (id.verified ? "firmware \(id.firmware) has verified writes; running the bar as a re-check"
             : "\(CameraCompatibility.readOnlyNotice(firmware: id.firmware)): qualifying it on its last custom slot only"))
-        let before = try await cam.readExistingSlots()
+        let before = try await cam.readExistingSlots(owner: owner)
         let slot = before.count
-        for s in before {
-            // Conditional properties may be unreadable while inactive (Kelvin under Auto WB): require what restoring
-            // the OLD look needs, as CameraLink.load does.
-            let needed = Set(SlotEncoder.writes(for: s.values, model: id.model).map(\.propID))
-            guard needed.isSubset(of: Set(s.rawProps.map(\.id))) else {
-                throw CameraError.invalid("C\(s.slot) could not be fully backed up on this firmware. Nothing was written.")
-            }
-        }
         let backup = SlotBackup(model: id.info.model, serial: id.info.serialNumber, firmware: id.info.deviceVersion, slots: before)
+        try requireRestorableBank(backup, target: slot)
         let data = try backup.jsonData()
         let path = try keepBackup(backup, data) // Durable barrier: no name or value is written before this returns.
         log("backed up C1–C\(slot) (private file, sha256 \(sha256(data).prefix(12))…); the test uses C\(slot)")
@@ -263,15 +286,18 @@ public enum USBQualification {
                                            exactRestore: Check(.notRun, "not reached"), restartPersistence: Check(.notRun, restartNotRun(slot))),
                             next: "")
         do {
-            let written = try await writeAndReadBack(cam, look: look, base: before[slot - 1], slot: slot, log: log)
+            let written = try await writeAndReadBack(cam, owner: owner, look: look, base: before[slot - 1], slot: slot, log: log)
             record.checks.write = written.write
             record.checks.readback = written.readback
+            var expected = written.snapshot
             if full, written.write.result == .passed, written.readback.result == .passed {
-                record.coverage = try await cover(cam, look: look, from: written.snapshot, slot: slot,
-                                                  kelvin: before[slot - 1].rawProps.contains { $0.id == FujiProp.colorTemperature }, log: log)
+                let kelvin = before[slot - 1].rawProps.contains { $0.id == FujiProp.colorTemperature }
+                let sweep = try await cover(cam, owner: owner, look: look, from: expected, slot: slot, kelvin: kelvin, log: log)
+                record.coverage = sweep.coverage
+                expected = sweep.final
                 record.notCovered = record.notCovered.map { $0 == "values other than the test look" ? "values other than the test look and those under coverage" : $0 }
             }
-            record.checks.exactRestore = try await restoreAndCompare(cam, backup: backup, log: log)
+            record.checks.exactRestore = try await restoreAndCompare(cam, owner: owner, backup: backup, checking: expected, log: log)
         } catch {
             stopped(&record, error)
         }
@@ -282,8 +308,8 @@ public enum USBQualification {
 
     /// `--full`: each variant goes into the slot as a whole look and is read back from a fresh snapshot. A value the
     /// camera refuses, or that reads back differently, is listed as failed and the sweep goes on.
-    static func cover(_ cam: FujiCamera, look: Recipe, from start: SlotSnapshot, slot: Int, kelvin: Bool,
-                      log: @Sendable (String) -> Void) async throws -> Coverage {
+    static func cover(_ cam: FujiCamera, owner: UUID, look: Recipe, from start: SlotSnapshot, slot: Int, kelvin: Bool,
+                      log: @Sendable (String) -> Void) async throws -> (coverage: Coverage, final: SlotSnapshot) {
         var coverage = Coverage(result: .passed)
         if !kelvin { coverage.skipped.append(kelvinSkipped) }
         let model = await cam.model
@@ -299,7 +325,7 @@ public enum USBQualification {
         }
         var current = start
         for item in coverageLooks(look, kelvin: kelvin, model: model) {
-            let r = try await writeAndReadBack(cam, look: item.look, base: current, slot: slot, log: { _ in })
+            let r = try await writeAndReadBack(cam, owner: owner, look: item.look, base: current, slot: slot, log: { _ in })
             current = r.snapshot
             if r.write.result == .passed, r.readback.result == .passed {
                 coverage[keyPath: item.group].passed.append(item.label)
@@ -310,7 +336,7 @@ public enum USBQualification {
             }
         }
         log("coverage: \(coverage.passedCount) value(s) written and read back" + (coverage.failed.isEmpty ? "" : "; not accepted: \(coverage.failed.count)"))
-        return coverage
+        return (coverage, current)
     }
 
     // MARK: Restart check (two runs around a power cycle)
@@ -324,6 +350,16 @@ public enum USBQualification {
         _ cam: FujiCamera, record input: Record, backup: SlotBackup, backupData: Data, look: Recipe = testLook,
         qualifyUnverifiedFirmware: Bool, stopOnDrift: Bool = false, log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> Outcome {
+        try await cam.withExclusiveWorkflow { owner in
+            try await restartReserved(cam, owner: owner, record: input, backup: backup, backupData: backupData, look: look,
+                                      qualifyUnverifiedFirmware: qualifyUnverifiedFirmware, stopOnDrift: stopOnDrift, log: log)
+        }
+    }
+
+    private static func restartReserved(
+        _ cam: FujiCamera, owner: UUID, record input: Record, backup: SlotBackup, backupData: Data, look: Recipe,
+        qualifyUnverifiedFirmware: Bool, stopOnDrift: Bool, log: @Sendable (String) -> Void
+    ) async throws -> Outcome {
         guard input.schemaVersion == schema, input.result == .passedCurrentSession || input.result == .restartPending else {
             throw CameraError.invalid("This record is \(input.result.rawValue); the restart check follows a passed qualification run. Nothing was written.")
         }
@@ -336,12 +372,13 @@ public enum USBQualification {
         }
         try backup.requireSameCamera(as: SlotBackup(model: id.info.model, serial: id.info.serialNumber, firmware: id.info.deviceVersion, slots: []))
         let slot = input.targetSlot
-        guard !backup.slots.isEmpty, backup.slots.map(\.slot) == Array(1...backup.slots.count), slot == backup.slots.count else {
-            throw CameraError.invalid("The backup doesn't hold C1–C\(slot). Nothing was written.")
+        guard input.target == "C\(slot)", input.backupBeforeWrite, input.checks.currentSessionPassed else {
+            throw CameraError.invalid("The record lacks a valid target or a passed current session. Nothing was written.")
         }
+        try requireRestorableBank(backup, target: slot)
         let look = adapted(look, model: id.model)
         var record = input
-        let now = try await cam.readExistingSlots()
+        let now = try await cam.readExistingSlots(owner: owner)
         guard now.count == backup.slots.count else {
             throw CameraError.invalid("The camera answers for \(now.count) custom slot(s); the backup holds \(backup.slots.count). Nothing was written.")
         }
@@ -354,11 +391,11 @@ public enum USBQualification {
             // a disconnect must never be reported as a successful restore.
             record.checks.exactRestore = Check(.notRun, "Restart check in progress.")
             do {
-                let written = try await writeAndReadBack(cam, look: look, base: backup.slots[slot - 1], slot: slot, log: log)
+                let written = try await writeAndReadBack(cam, owner: owner, look: look, base: now[slot - 1], slot: slot, log: log)
                 guard written.write.result == .passed, written.readback.result == .passed else {
                     record.checks.write = written.write
                     record.checks.readback = written.readback
-                    record.checks.exactRestore = try await restoreAndCompare(cam, backup: backup, log: log)
+                    record.checks.exactRestore = try await restoreAndCompare(cam, owner: owner, backup: backup, checking: written.snapshot, log: log)
                     record.checks.restartPersistence = Check(.notRun, "Not started: the test look did not read back cleanly before the restart.")
                     record.result = .notQualified
                     record.next = next(.notQualified, slot: slot)
@@ -394,9 +431,9 @@ public enum USBQualification {
         // Invalidate the first session's pass before the final restore can throw.
         record.checks.exactRestore = Check(.notRun, "Restoring after the restart.")
         do {
-            let restored = try await restoreAndCompare(cam, backup: backup, log: log)
+            let restored = try await restoreAndCompare(cam, owner: owner, backup: backup, checking: now[slot - 1], log: log)
             record.checks.exactRestore = restored.result == .passed
-                ? Check(.passed, input.checks.exactRestore.detail + " Re-confirmed after the restart check: C\(slot) put back again and \(allSlots(slot)) matched the backup byte for byte.")
+                ? Check(.passed, input.checks.exactRestore.detail + " Re-confirmed after the restart check: C\(slot) put back again and \(allSlots(slot)) matched the backup (allowing equivalent Grain Off codes).")
                 : restored
         } catch {
             stopped(&record, error)
@@ -409,15 +446,24 @@ public enum USBQualification {
     // MARK: Steps
 
     /// Step 2: the look into C7, then an independent C7 snapshot against what the encoder sent.
-    static func writeAndReadBack(_ cam: FujiCamera, look: Recipe, base: SlotSnapshot, slot: Int, log: @Sendable (String) -> Void) async throws
+    static func writeAndReadBack(_ cam: FujiCamera, owner: UUID, look: Recipe, base: SlotSnapshot, slot: Int, log: @Sendable (String) -> Void) async throws
         -> (write: Check, readback: Check, snapshot: SlotSnapshot) {
         let expected = SlotEncoder.writes(for: look, base: base.rawProps, model: await cam.model)
-        let report = try await cam.writeSlot(slot, recipe: look, base: base.rawProps) // FujiCamera logs its own line
-        let write = report.rejected.isEmpty && report.written.count == report.attempted
-            ? Check(.passed, "The test look \"\(look.slotName)\" went into C\(slot) over USB: the name and all \(report.attempted) properties were acknowledged, none refused or stepped down.")
-            : Check(.failed, "The camera refused part of the test look in C\(slot): \(report.rejected.joined(separator: "; ")).")
-        let now = try await cam.readSlot(slot)
-        var problems = report.mismatched
+        guard base.slot == slot else { throw CameraError.invalid("Unexpected qualification target.") }
+        let report = try await cam.writeQualification(base, recipe: look, owner: owner)
+        let write: Check
+        if !report.missingResponses.isEmpty {
+            write = Check(.failed, "C\(slot) had \(report.missingResponses.count) missing PTP response(s). Readback is checked separately.")
+        } else if report.rejected.isEmpty && report.written.count == report.attempted {
+            write = Check(.passed, "The test look \"\(look.slotName)\" went into C\(slot) over USB: the name and all \(report.attempted) properties were acknowledged, none refused or stepped down.")
+        } else {
+            write = Check(.failed, "C\(slot) did not acknowledge the full test look. Refusals or adjustments: \(report.rejected.count).")
+        }
+        log("Checking C\(slot) with an independent readback")
+        let now = try await cam.readSlot(slot, owner: owner)
+        // WriteReport diagnostics can contain a private name or raw property bytes. Export
+        // counts and the fresh comparison's property labels only, even on a failed run.
+        var problems = report.mismatched.isEmpty ? [] : ["initial readback mismatches: \(report.mismatched.count)"]
         if now.name != look.slotName { problems.append("the name reads back differently") }
         let got = Dictionary(now.rawProps.map { ($0.id, $0.bytes) }, uniquingKeysWith: { first, _ in first })
         for w in expected {
@@ -436,18 +482,18 @@ public enum USBQualification {
         return (write, readback, now)
     }
 
-    /// Steps 3–4: the last slot from the backup, then every slot against the backup, byte for byte.
-    static func restoreAndCompare(_ cam: FujiCamera, backup: SlotBackup, log: @Sendable (String) -> Void) async throws -> Check {
+    /// Steps 3–4: recover only the tested slot, then compare all slots including untouched properties.
+    static func restoreAndCompare(_ cam: FujiCamera, owner: UUID, backup: SlotBackup, checking expected: SlotSnapshot, log: @Sendable (String) -> Void) async throws -> Check {
         let slot = backup.slots.count
-        let reports = try await cam.restore([backup.slots[slot - 1]])
-        let after = try await cam.readExistingSlots()
+        let reports = try await cam.restoreQualification(backup.slots[slot - 1], checking: expected, owner: owner)
+        let after = try await cam.readExistingSlots(owner: owner)
         let diffs = differences(backup.slots, after)
         let notes = reports.flatMap { $0.rejected + $0.mismatched }
         log("C\(slot) restore: \(notes.isEmpty ? "clean" : notes.joined(separator: "; ")) · final comparison: \(diffs.isEmpty ? "identical" : diffs.joined(separator: ", "))")
         if notes.isEmpty && diffs.isEmpty {
-            return Check(.passed, "C\(slot) was put back from the session's backup; a final read of \(allSlots(slot)) matched that backup byte for byte (names and every property).")
+            return Check(.passed, "C\(slot) was put back from the session's backup; a final read of \(allSlots(slot)) matched that backup (names and every property, allowing equivalent Grain Off codes).")
         }
-        return Check(.failed, "C\(slot) was not put back exactly: " + (notes.isEmpty ? "" : "restore notes \(notes.prefix(6).joined(separator: "; ")); ")
+        return Check(.failed, "C\(slot) was not put back exactly: " + (notes.isEmpty ? "" : "restore issues: \(notes.count); ")
             + (diffs.isEmpty ? "the final comparison matched." : "the final comparison differs at \(diffs.prefix(10).joined(separator: ", ")).") + " Keep the backup.")
     }
 
@@ -473,7 +519,7 @@ public enum USBQualification {
         return sha256(Data(text.utf8))
     }
 
-    static func sha256(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+    package static func sha256(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
 
     static func restartNotRun(_ slot: Int) -> String {
         "Not run yet: switch nothing; run fuji qualify-usb --restart-check (it leaves the test look in C\(slot) for one power cycle, then puts C\(slot) back)."
@@ -484,7 +530,18 @@ public enum USBQualification {
 
     /// After a write may have begun: whatever didn't finish is failed, with the reason; no retry, no blind restore.
     static func stopped(_ record: inout Record, _ error: any Error) {
-        let why = "Stopped after writing may have begun (\((error as? CameraError)?.reason ?? "\(error)")); camera state is not verified."
+        // Arbitrary errors may include owner paths, identifiers or transport payloads.
+        let category = switch error as? CameraError {
+        case .disconnected, .noCamera: "connection lost"
+        case .timeout: "timeout"
+        case .refused: "camera refused an operation"
+        case .invalid: "validation failed"
+        case .needsUSBMode: "USB mode"
+        case .notAuthorized: "permission denied"
+        case .transport: "transport error"
+        case nil: error is CancellationError ? "cancelled" : "operation failed"
+        }
+        let why = "Stopped after writing may have begun (\(category)); camera state is not verified."
         if record.checks.write.result == .notRun { record.checks.write = Check(.failed, why) }
         if record.checks.readback.result == .notRun { record.checks.readback = Check(.failed, why) }
         if record.checks.exactRestore.result != .passed { record.checks.exactRestore = Check(.failed, why) }
@@ -512,7 +569,7 @@ public enum USBQualification {
         case .qualified:
             return "Check that it holds nothing private, then post it in an Add Camera issue at https://github.com/maam00/fujikit/issues/new?template=add_camera.yml (docs/COMPATIBILITY.md). This record authorizes nothing by itself."
         case .notQualified:
-            let base = "Not qualified. Keep the backup. If C\(slot) or any slot differs from it, put it back with fuji restore <backup file> --slot \(slot) \(flag) (omit --slot for every slot)."
+            let base = "Not qualified. Keep the backup. Inspect the settings first. To recover only C\(slot), use fuji restore <backup file> --slot \(slot) \(flag) with the private recovery receipt or a matching earlier --record. See docs/QUALIFICATION-GUIDE.md."
             if let checks, looksLikeUninitializedSlotImageQuality(checks, slot: slot) {
                 return base + " Tip: 0xd18f (image quality, never written by FujiKit) often changes on a never-saved factory C\(slot) when the camera initializes it from live shooting state (docs/COMPATIBILITY.md). Save C\(slot) once in the camera menu (or match live image quality to C\(slot)) and re-run qualify-usb."
             }

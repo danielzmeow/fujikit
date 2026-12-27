@@ -42,7 +42,7 @@ private final class Bench: Sendable {
     func raf(_ path: String, model: String = "X100VI", size: Int = 4096) throws -> URL {
         let url = dir.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FakeRawConvCamera.tinyRAF(model: model, size: size).write(to: url)
+        try testRAFSections(model: model, size: size).write(to: url)
         return url
     }
 
@@ -365,7 +365,7 @@ struct DevelopBatchTests {
                 #expect(result.failed == 1)
             }
             #expect(await fake.uploadedRAF == nil)
-            #expect(try Data(contentsOf: raf) == FakeRawConvCamera.tinyRAF())
+            #expect(try Data(contentsOf: raf) == testRAFSections())
         }
     }
 
@@ -460,6 +460,20 @@ struct DevelopBatchTests {
         let uploads = await fake.commands.filter { $0.op == FujiRawConverter.Op.sendObject2 }
         #expect(uploads.count == 1)
         #expect(uploads.allSatisfy { $0.dataOut == nil })
+    }
+
+    @Test("A missing or unusable base profile after upload stops before another RAF")
+    func badBase() async throws {
+        let b = try Bench()
+        let batch = try b.batch([b.raf("one.RAF"), b.raf("two.RAF")])
+        let fake = FakeRawConvCamera()
+        await fake.configure { $0.profile = Data() }
+        let (summary, _) = try await run(batch, fake)
+        #expect(summary.stopped != nil)
+        #expect(await fake.ops.filter { $0 == FujiRawConverter.Op.sendObject2 }.count == 1)
+        #expect(await fake.startValues.isEmpty)
+        #expect(await fake.deletedHandles.isEmpty)
+        #expect(try b.files().isEmpty)
     }
 
     @Test("A failed post-trigger poll stops the batch, even when no render has appeared yet")

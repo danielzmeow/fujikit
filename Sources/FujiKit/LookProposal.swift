@@ -158,8 +158,7 @@ public enum LookProposal {
         _ kind: Kind, _ placements: [FujiSettingsFile.LookPlacement], _ protected: Set<Int>,
         _ backup: SlotBackup, _ policy: Policy, _ ttl: TimeInterval, _ now: Date, setChanges: [String: String]? = nil
     ) throws -> Proposal {
-        guard let serial = backup.serial, !serial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let firmware = backup.firmware, !firmware.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard backup.hasCameraIdentity, let serial = backup.serial, let firmware = backup.firmware,
               ttl.isFinite, ttl > 0, now.addingTimeInterval(ttl) < Date.distantFuture else {
             throw LookProposalError.invalid("A camera serial, firmware and positive, finite lifetime are required.")
         }
@@ -200,11 +199,13 @@ public enum LookProposal {
             }
             let props = before.rawProps
             let original = Dictionary(uniqueKeysWithValues: props.map { ($0.id, $0.bytes) })
+            let drPriorityOn = original[FujiProp.dRangePriority].map { $0 != PTPPack.u16(0) } ?? false
             let recovery = SlotEncoder.writes(for: before.values, base: props, model: backup.model)
             for w in recovery {
                 // restore(keepDrPriority: true) reapplies the saved D191 after the temporary Off.
                 guard let saved = original[w.propID],
                       FujiCamera.samePropValue(w.propID, w.bytes, saved)
+                        || (w.propID == FujiProp.dynamicRange && drPriorityOn && saved == PTPPack.u16(0xffff))
                         || (w.propID == FujiProp.dRangePriority && LiveDRangePriority(bytes: saved) != nil) else {
                     throw LookProposalError.invalid("C\(p.slot) \(hex16(w.propID)) cannot round-trip through restore.")
                 }
@@ -257,7 +258,7 @@ public enum LookProposal {
         guard BLESlotWriter.normalizeFirmware(camera.firmware) == BLESlotWriter.normalizeFirmware(currentBackup.firmware) else {
             throw LookProposalError.cameraMismatch("firmware")
         }
-        guard let serial = currentBackup.serial, !serial.isEmpty, serialDigest(serial) == camera.serialSHA256 else {
+        guard currentBackup.hasCameraIdentity, let serial = currentBackup.serial, serialDigest(serial) == camera.serialSHA256 else {
             throw LookProposalError.cameraMismatch("serial")
         }
         guard stateDigest(for: currentBackup) == proposal.beforeStateSHA256 else {
@@ -304,9 +305,11 @@ public enum LookProposal {
             for p in proposal.placements {
                 phase = "writing C\(p.slot)"
                 try Task.checkCancellation()
-                let before = fresh.slots.first { $0.slot == p.slot }
-                let report = try await camera.writeSlot(p.slot, recipe: p.recipe, base: before?.rawProps, verify: true,
-                                                       allowDRStepDown: allowDRStepDown && proposal.policy.allowDRStepDown)
+                guard let before = fresh.slots.first(where: { $0.slot == p.slot }) else {
+                    throw LookProposalError.invalid("Missing backup for C\(p.slot).")
+                }
+                let report = try await camera.writeChecked(before, recipe: p.recipe,
+                                                           allowDRStepDown: allowDRStepDown && proposal.policy.allowDRStepDown)
                 if !report.isClean {
                     notes.append(report.line)
                     break

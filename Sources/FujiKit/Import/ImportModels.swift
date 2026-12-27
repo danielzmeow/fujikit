@@ -222,6 +222,9 @@ public struct ImportOptions: Sendable {
     public var dryRun: Bool
     /// Import again even if manifest.json says it's already here.
     public var reimport: Bool
+    /// Require the listed original byte count and a verified local copy. Keep this off
+    /// for browsing resized JPEGs or sources that don't advertise an original size.
+    public var requireOriginal: Bool = false
     /// Stop after this many new files (newest first). Nil = no cap.
     public var limit: Int?
     /// Look only at the newest `last` files on the card (RAF and JPEG count separately). Nil = walk by date.

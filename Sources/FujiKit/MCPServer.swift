@@ -121,7 +121,7 @@ public protocol MCPToolExecutor: Sendable {
 /// Pure Swift JSON-RPC 2.0 MCP server handling initialize, ping, tools/list, and tools/call.
 public struct MCPServer: Sendable {
     public static let serverName = "fujikit"
-    public static let serverVersion = "0.9.0"
+    public static let serverVersion = "0.9.1"
     public static let supportedProtocolVersions: Set<String> = ["2024-11-05", "2025-03-26", "2025-06-18"]
     public static let defaultProtocolVersion = "2024-11-05"
 
@@ -158,7 +158,7 @@ public struct MCPServer: Sendable {
             description: "Read-only: inspect connected Fujifilm camera model, firmware, USB mode, advertised slot properties, and whether slot writes are verified.",
             readOnly: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
                     "timeout_seconds": .object(["type": .string("integer"), "description": .string("Seconds to wait for USB camera (default 15).")]),
                 ]),
@@ -169,7 +169,7 @@ public struct MCPServer: Sendable {
             description: "Read-only: read all custom slots (C1-C7) from the connected Fujifilm camera and return decoded film simulation, WB, tone, grain, and clarity values as JSON, plus the image quality each slot stores (image_quality, image_quality_code; never written) and a notes line when the slots do not all store the same one.",
             readOnly: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
                     "timeout_seconds": .object(["type": .string("integer"), "description": .string("Seconds to wait for USB camera (default 15).")]),
                 ]),
@@ -180,7 +180,7 @@ public struct MCPServer: Sendable {
             description: "Read-only: diff C1-C7 slots against each other to spot setting drift, compare live camera slots against a backup/recipe JSON file or inline recipes, or diff two JSON files offline.",
             readOnly: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
                     "file_a": .object(["type": .string("string"), "description": .string("Optional backup or recipe JSON file. If provided alone, compares live camera against file_a. If file_b is also set, diffs file_a vs. file_b offline.")]),
                     "file_b": .object(["type": .string("string"), "description": .string("Optional second backup or recipe JSON file for offline diff against file_a.")]),
@@ -195,7 +195,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: false,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
                     "out_path": .object(["type": .string("string"), "description": .string("New JSON filename under backups/ (defaults to slots-<timestamp>.json).")]),
                     "timeout_seconds": .object(["type": .string("integer"), "description": .string("Seconds to wait for USB camera (default 15).")]),
@@ -207,7 +207,7 @@ public struct MCPServer: Sendable {
             description: "Offline, read-only: inspect a FUJIFILMX-BACKUP .dat file structure (magic, model, size, payload, checksum constant, and slot name layout).",
             readOnly: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("path")]),
                 "properties": .object([
                     "path": .object(["type": .string("string"), "description": .string("Absolute or relative path to a FUJIFILMX-BACKUP .dat file.")]),
@@ -220,7 +220,7 @@ public struct MCPServer: Sendable {
             description: "Offline, read-only: extract a Fujifilm Recipe JSON (with honest caveats for DR Auto, D-Range Priority, mono tint, or missing tags) from an unedited SOOC JPEG or .RAF file's EXIF MakerNote.",
             readOnly: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("path")]),
                 "properties": .object([
                     "path": .object(["type": .string("string"), "description": .string("Path to an unedited Fujifilm JPEG or .RAF file.")]),
@@ -233,7 +233,7 @@ public struct MCPServer: Sendable {
             description: "Offline, read-only: count how many frames in a photo folder were shot with each Fujifilm film simulation (overall and per shooting day), and optionally how many were kept.",
             readOnly: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("folder")]),
                 "properties": .object([
                     "folder": .object(["type": .string("string"), "description": .string("Path to a folder of Fujifilm JPEG and/or .RAF files.")]),
@@ -246,7 +246,7 @@ public struct MCPServer: Sendable {
             description: "Offline look projection from source_path (JPEG, RAF, backup or recipes) or one inline recipe. Reports fidelity and write authorization separately.",
             readOnly: true, destructive: false,
             inputSchema: .object([
-                "type": .string("object"), "required": .array([.string("target")]),
+                "type": .string("object"), "additionalProperties": .bool(false), "required": .array([.string("target")]),
                 "properties": .object([
                     "source_path": .object(["type": .string("string")]), "recipe": .object(["type": .string("object")]),
                     "target": .object(["enum": .array(["slot", "rawconv", "live", "recipe"].map(JSONValue.string))]),
@@ -271,7 +271,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
                     "recipes_path": .object(["type": .string("string"), "description": .string("Path to a JSON file containing a single recipe, an array of 1-7 recipes, or a plan object with looks.")]),
                     "recipes": .object(["description": .string("Inline recipe object, array of 1-7 recipe objects, or plan object (use instead of recipes_path when no filesystem access is available).")]),
@@ -289,7 +289,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("slot")]),
                 "properties": .object([
                     "slot": .object(["type": .string("integer"), "description": .string("Target custom slot number (1-7).")]),
@@ -307,7 +307,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("backup_path")]),
                 "properties": .object([
                     "backup_path": .object(["type": .string("string"), "description": .string("Path to the slot backup JSON file.")]),
@@ -322,7 +322,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
                     "recipe_path": .object(["type": .string("string"), "description": .string("Path to a single-recipe JSON file.")]),
                     "recipe": .object(["type": .string("object"), "description": .string("Inline recipe JSON object (use instead of recipe_path when no filesystem access is available).")]),
@@ -337,7 +337,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: true,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("snapshot_path")]),
                 "properties": .object([
                     "snapshot_path": .object(["type": .string("string"), "description": .string("Path to the live snapshot JSON file saved by `fuji_look_live`.")]),
@@ -351,8 +351,9 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: false,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "properties": .object([
+                    "require_original": .object(["type": .string("boolean"), "description": .string("Require the original byte count, even when a resized copy is on disk.")]),
                     "last": .object(["type": .string("integer"), "description": .string("Download the newest N photos (recommended, e.g. 10).")]),
                     "dest": .object(["type": .string("string"), "description": .string("Destination folder (default ~/Pictures/Dial In).")]),
                     "dry_run": .object(["type": .string("boolean"), "description": .string("List photos without downloading.")]),
@@ -365,7 +366,7 @@ public struct MCPServer: Sendable {
             readOnly: false,
             destructive: false,
             inputSchema: .object([
-                "type": .string("object"),
+                "type": .string("object"), "additionalProperties": .bool(false),
                 "required": .array([.string("raf_path")]),
                 "properties": .object([
                     "raf_path": .object(["type": .string("string"), "description": .string("Path to the .RAF file.")]),
@@ -377,6 +378,112 @@ public struct MCPServer: Sendable {
             ])
         ),
     ]
+
+    /// Only FujiKit's built-in tool schemas are interpreted here. A caller supplying its
+    /// own tool definitions remains responsible for its own validation.
+    package static func validateArguments(_ args: [String: JSONValue], for name: String) throws {
+        guard let tool = defaultTools.first(where: { $0.name == name }),
+              let schema = tool.inputSchema.objectValue, let fields = schema["properties"]?.objectValue else {
+            throw CameraError.invalid("Unknown tool: \(name)")
+        }
+        func invalid(_ key: String) -> CameraError { .invalid("Invalid or missing \(name) argument: \(key).") }
+        for key in schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? [] where args[key] == nil {
+            throw invalid(key)
+        }
+        for (key, value) in args {
+            guard let rule = fields[key]?.objectValue, value != .null else { throw invalid(key) }
+            if let allowed = rule["enum"]?.arrayValue {
+                guard allowed.contains(value) else { throw invalid(key) }
+                continue
+            }
+            switch rule["type"]?.stringValue {
+            case "boolean":
+                guard value.boolValue != nil else { throw invalid(key) }
+            case "integer":
+                guard case .int(let n) = value, n > 0,
+                      key != "slot" || n <= 7, key != "timeout_seconds" || n <= 86_400 else { throw invalid(key) }
+            case "string":
+                guard let s = value.stringValue, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !s.utf8.contains(0), !(s.hasPrefix("-") && (key.hasSuffix("_path") || key.hasSuffix("_dir") || key == "dest"))
+                else { throw invalid(key) }
+            case "object":
+                guard let object = value.objectValue, !object.isEmpty else { throw invalid(key) }
+            case "array":
+                guard let items = value.arrayValue else { throw invalid(key) }
+                if key == "assignments" {
+                    guard !items.isEmpty, items.allSatisfy({ $0.stringValue != nil }) else { throw invalid(key) }
+                } else {
+                    let numbers = items.compactMap { if case .int(let n) = $0 { return n }; return nil }
+                    guard numbers.count == items.count, Set(numbers).count == items.count,
+                          key == "protected_slots" || !items.isEmpty, numbers.allSatisfy({ (1...7).contains($0) })
+                    else { throw invalid(key) }
+                }
+            default:
+                guard key == "recipes" else { throw invalid(key) }
+            }
+        }
+        func oneOf(_ keys: [String], optional: Bool = false) throws {
+            let count = keys.filter { args[$0] != nil }.count
+            guard count == 1 || (optional && count == 0) else { throw invalid(keys.joined(separator: " or ")) }
+        }
+        switch name {
+        case "fuji_load", "fuji_propose_load": try oneOf(["recipes_path", "recipes"])
+        case "fuji_set", "fuji_propose_set":
+            try oneOf(["changes", "assignments"])
+            _ = try SlotEdit.parse(editAssignments(args))
+        case "fuji_project": try oneOf(["source_path", "recipe"])
+        case "fuji_look_live": try oneOf(["recipe_path", "recipe"])
+        case "fuji_rawconv": try oneOf(["recipe_path", "recipe", "recipes"], optional: true)
+        case "fuji_diff":
+            if args["file_b"] != nil && (args["file_a"] == nil || args["recipes"] != nil) { throw invalid("file_b") }
+        default: break
+        }
+
+        let protected = Set(args["protected_slots"]?.arrayValue?.compactMap(\.intValue) ?? [])
+        var slots = args["slots"]?.arrayValue?.compactMap(\.intValue) ?? args["slot"]?.intValue.map { [$0] }
+        if let inline = args["recipes"] ?? args["recipe"] {
+            guard inline.objectValue != nil || inline.arrayValue != nil else { throw invalid("recipes") }
+            let data = try JSONEncoder().encode(inline)
+            let recipes: [Recipe]
+            if args["recipe"] != nil {
+                recipes = [try JSONDecoder().decode(Recipe.self, from: data)]
+            } else {
+                recipes = try SlotDiff.parseRecipes(from: data, pathLabel: "recipes", rejectOverflow: true)
+            }
+            for recipe in recipes { try recipe.validate() }
+            if name == "fuji_load" || name == "fuji_propose_load" {
+                if let slots, slots.count != recipes.count { throw invalid("slots") }
+                slots = slots ?? Array(1...recipes.count)
+            }
+        }
+        if let slots { try SlotBackup.validateTargets(slots, protected: protected) }
+    }
+
+    package static func editAssignments(_ arguments: [String: JSONValue]) throws -> [String] {
+        var pairs: [String] = []
+        if let changes = arguments["changes"]?.objectValue {
+            for key in changes.keys.sorted() {
+                guard !key.contains("=") else { throw CameraError.invalid("Expected a setting name.") }
+                let text: String
+                switch changes[key] {
+                case .string(let s): text = s
+                case .int(let i): text = String(i)
+                case .double(let d) where d.isFinite: text = Int(exactly: d).map(String.init) ?? String(d)
+                default: throw CameraError.invalid("A setting must be a string or number.")
+                }
+                pairs.append("\(key)=\(text)")
+            }
+        } else if let list = arguments["assignments"]?.arrayValue {
+            pairs = try list.map {
+                guard let s = $0.stringValue else { throw CameraError.invalid("Expected key=value strings.") }
+                return s
+            }
+        }
+        guard !pairs.isEmpty, !pairs.contains(where: { $0.hasPrefix("-") || $0.utf8.contains(0) }) else {
+            throw CameraError.invalid("Expected key=value assignments, without flags.")
+        }
+        return pairs
+    }
 
     /// Handle a single JSON-RPC 2.0 message line. Returns `nil` for JSON-RPC notifications (no id).
     public func handleLine(_ line: String) async -> String? {
@@ -428,10 +535,33 @@ public struct MCPServer: Sendable {
             guard let toolName = params["name"]?.stringValue else {
                 return encodeJSON(errorResponse(id: reqID, code: -32602, message: "Missing tool name"))
             }
-            guard tools.contains(where: { $0.name == toolName }) else {
+            guard let tool = tools.first(where: { $0.name == toolName }) else {
                 return encodeJSON(errorResponse(id: reqID, code: -32602, message: "Unknown tool: \(toolName)"))
             }
+            guard params["arguments"] == nil || params["arguments"]?.objectValue != nil else {
+                return encodeJSON(errorResponse(id: reqID, code: -32602, message: "Expected an arguments object"))
+            }
             let args = params["arguments"]?.objectValue ?? [:]
+            if Self.defaultTools.contains(tool) {
+                // JSON-RPC has no top-level tool arguments. Reject the entire
+                // request before a misplaced preview flag can turn into a live call.
+                switch reqID {
+                case .string, .int, .double: break
+                default: return encodeJSON(errorResponse(id: .null, code: -32600, message: "Invalid request ID"))
+                }
+                guard msg["jsonrpc"] == .string("2.0"),
+                      Set(msg.keys).isSubset(of: ["jsonrpc", "id", "method", "params"]) else {
+                    return encodeJSON(errorResponse(id: reqID, code: -32600, message: "Expected a JSON-RPC 2.0 tool request"))
+                }
+                // A misplaced dry_run, slot or arguments typo must not fall through to
+                // the default live operation. MCP request metadata stays outside arguments.
+                guard Set(params.keys).isSubset(of: ["name", "arguments", "_meta"]),
+                      params["_meta"] == nil || params["_meta"]?.objectValue != nil else {
+                    return encodeJSON(errorResponse(id: reqID, code: -32602, message: "Put tool inputs inside arguments"))
+                }
+                do { try Self.validateArguments(args, for: toolName) }
+                catch { return encodeJSON(errorResponse(id: reqID, code: -32602, message: String(describing: error))) }
+            }
             do {
                 let res = try await executor.call(name: toolName, arguments: args)
                 let payload: JSONValue = .object([

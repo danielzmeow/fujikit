@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import FujiKit
 
-private actor SessionGate {
+actor SessionGate {
     private var signalled = false
     private var pending: [CheckedContinuation<Void, Never>] = []
 
@@ -18,7 +18,7 @@ private actor SessionGate {
 }
 
 private actor SessionUSB: USBTransportWrapper {
-    enum Fault { case open, disconnect, modeBusy, missingIdentity, sessionClosed, holdList }
+    enum Fault { case downloadTimeout, deleteTimeout, deleteDisconnect, deleteClosed, open, disconnect, modeBusy, missingIdentity, sessionClosed, holdList }
     nonisolated let wrapsPhysicalUSB: Bool
     let raw = FakeRawConvCamera()
     var opens = 0
@@ -48,6 +48,15 @@ private actor SessionUSB: USBTransportWrapper {
     func close() { closes += 1 }
 
     func transact(_ op: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult {
+        if op == PTP.Op.getObject, fault == .downloadTimeout { throw CameraError.timeout("download") }
+        if op == FujiRawConverter.Op.deleteObject {
+            switch fault {
+            case .deleteTimeout: throw CameraError.timeout("delete")
+            case .deleteDisconnect: throw CameraError.disconnected("delete")
+            case .deleteClosed: return PTPResult(code: PTP.Response.sessionNotOpen)
+            default: break
+            }
+        }
         if op == PTP.Op.getObjectHandles, fault == .holdList {
             await listing.signal()
             await releaseList.wait()
@@ -336,6 +345,112 @@ struct SharedCameraSessionTests {
         await resume.signal()
         #expect(try await owner.value == "X100VI")
         await #expect(throws: SharedCameraSessionError.closed) { try await next.value }
+        #expect(await base.closes == 1)
+    }
+
+    private func waitForWireQueue(_ count: Int, _ transport: SharedPTPTransport) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await transport.queuedWireCount != count {
+            try #require(ContinuousClock.now < deadline)
+            await Task.yield()
+        }
+    }
+
+    @Test("Close drains a late open without reviving it")
+    func lateOpen() async throws {
+        let resume = SessionGate(), base = SessionUSB(opening: resume)
+        let opening = SharedPTPTransport(wrapping: base)
+        let opener = Task { try await opening.open(timeout: .seconds(1)) }
+        await base.opened.wait()
+        let queued = Task { try await opening.open(timeout: .seconds(1)) }
+        try await waitForWireQueue(1, opening)
+        let close = Task { await opening.closeSession() }
+        let disconnected = CameraError.disconnected("shared PTP session closed")
+        await #expect(throws: disconnected) { try await queued.value }
+        #expect(await base.closes == 0)
+        await resume.signal()
+        await #expect(throws: disconnected) { try await opener.value }
+        await close.value
+        #expect(await !opening.isOpen)
+        await opening.closeSession()
+        #expect(await base.closes == 1)
+    }
+
+    @Test("Close rejects queued commands immediately and waits for the active transaction")
+    func drainTransaction() async throws {
+        let held = SessionUSB(.holdList)
+        let shared = SharedPTPTransport(wrapping: held, alreadyOpen: true)
+        let command = Task { try await shared.command(PTP.Op.getObjectHandles) }
+        await held.listing.wait()
+        let queued = Task { try await shared.command(PTP.Op.getDeviceInfo) }
+        let queuedOpen = Task { try await shared.open(timeout: .seconds(1)) }
+        try await waitForWireQueue(2, shared)
+        let close = Task { await shared.closeSession() }
+        let disconnected = CameraError.disconnected("shared PTP session closed")
+        await #expect(throws: disconnected) { try await queued.value }
+        await #expect(throws: disconnected) { try await queuedOpen.value }
+        #expect(await !shared.isOpen)
+        let secondClose = Task { await shared.closeSession() }
+        close.cancel()
+        await #expect(throws: disconnected) { try await shared.command(PTP.Op.getDeviceInfo) }
+        await #expect(throws: disconnected) { try await shared.open(timeout: .seconds(1)) }
+        #expect(await held.closes == 0)
+        #expect(await held.events.isEmpty)
+        await held.releaseList.signal()
+        await #expect(throws: disconnected) { try await command.value }
+        await close.value
+        await secondClose.value
+        #expect(await held.closes == 1)
+        #expect(await !shared.isOpen)
+        try await shared.open(timeout: .seconds(1))
+        #expect(await shared.isOpen)
+        await shared.closeSession()
+        #expect(await held.closes == 2)
+    }
+
+    @Test func downloadFailureStillThrowsAndRetiresSession() async throws {
+        let base = SessionUSB(.downloadTimeout)
+        let session = SharedCameraSession(transport: base, rawTiming: .init(pollInterval: .zero))
+        await #expect(throws: CameraError.timeout("download")) {
+            try await session.withRAW { converter, _ in
+                let load = try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF())
+                _ = try? await converter.render(profile: load.profile) { _ in Issue.record("Unexpected persistence") }
+            }
+        }
+        #expect(await base.closes == 1)
+        #expect(await base.raw.deletedHandles.isEmpty)
+        await #expect(throws: SharedCameraSessionError.closed) { try await session.withSlots { _ in } }
+    }
+
+    @Test("Unconfirmed cleanup preserves the result and retires queued workflows",
+          arguments: [nil, SessionUSB.Fault.deleteTimeout, .deleteDisconnect, .deleteClosed])
+    private func ambiguousCleanup(fault: SessionUSB.Fault?) async throws {
+        let base = SessionUSB(fault), loaded = SessionGate(), resume = SessionGate()
+        if fault == nil { await base.raw.configure { $0.refuseOps = [FujiRawConverter.Op.deleteObject] } }
+        let session = SharedCameraSession(transport: base, rawTiming: .init(pollInterval: .zero))
+        let owner = Task {
+            try await session.withRAW { converter, _ in
+                let load = try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF())
+                await loaded.signal()
+                await resume.wait()
+                let result = try await converter.render(profile: load.profile) { bytes in
+                    #expect(bytes == FakeRawConvCamera.Config().renderBytes)
+                }
+                #expect(await converter.hadUncertainOutcome)
+                await converter.disconnect()
+                await #expect(throws: CameraError.self) { try await converter.connect() }
+                return result
+            }
+        }
+        await loaded.wait()
+        let pending = Task { try await session.withSlots { _ in Issue.record("Unexpected slot access") } }
+        try await queued(1, session)
+        await resume.signal()
+        let result = try await owner.value
+        #expect(result.cleanupUnconfirmed)
+        #expect(result.data == FakeRawConvCamera.Config().renderBytes)
+        await #expect(throws: SharedCameraSessionError.closed) { try await session.withSlots { _ in } }
+        await #expect(throws: SharedCameraSessionError.closed) { try await pending.value }
         #expect(await base.closes == 1)
     }
 }

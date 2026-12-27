@@ -1,5 +1,22 @@
 # Upgrading an existing FujiKit client
 
+## From 0.9.0 to 0.9.1
+
+`0.9.1` preserves all `0.9.0` public declarations and labeled call sites, with no new dependencies and no changes to the firmware allowlist or tether release policy. (If your code stores an unlabeled function reference like `let opener = transport.open`, disambiguate it as `transport.open(timeout:)` due to the additive `catalogTimeout:` overload.)
+
+### Additive `ImageCaptureTransport` lifecycle hooks
+
+- **`onChange` and `arrival`:** Observe USB camera arrival, mode-switch replacement, and departure directly from app controllers in FIFO order without polling `hasCamera`.
+- **`open(timeout:catalogTimeout:)`:** Override the per-call content-catalog wait duration when opening a USB session alongside the transport’s default `catalogTimeout` (passing `.zero` skips the catalog wait).
+- **Safe mode-switch replacement:** Handles device removal and re-enumeration cleanly when the owner switches USB modes (for example between card-reader import and `USB RAW CONV./BACKUP RESTORE`) without leaking stale delegates, silently hijacking a distinct body, or reusing a retired session.
+- **Immediate task cancellation:** Cancelling an enclosing Swift `Task` unwinds pending waits and in-flight transport requests promptly instead of waiting for the timeout to expire.
+
+### Core safety fixes (active automatically)
+
+1. **Import overwrite, partial-file & symlink protection:** Pins directory traversal with `O_DIRECTORY | O_NOFOLLOW`, validates `flock`-held descriptors before modifying `.part` files, binds resume metadata to transfer identity and variant, uses exclusive `RENAME_EXCL` publication, and records SHA-256 receipts (`contentSHA256`) in `ImportLibrary`.
+2. **`FujiCamera` actor lock & lossless-restore guard:** Serializes slot and cursor operations across `await` suspension points (`cursorBusy`), binds qualification workflows to one admitted session generation, confirms `D18C` immediately after selection with full readback verification (preserving `v0.9.0`'s canonical wire sequence), and refuses guarded writes to slots whose saved settings (such as `DR Auto`) cannot be losslessly restored.
+3. **`FujiRawConverter` persist-before-delete & cleanup-failure preservation:** Performs structural + `CGImageSource` JPEG completeness validation (`isCompleteJPEG`), runs the caller's throwing `beforeCleanup` persistence hook (always set by `fuji rawconv`), re-confirms RAW mode (`D16E = 6`) and the unchanged handle set before `DeleteObject` (`0x100B`), and preserves the rendered JPEG + `cleanupUnconfirmed` flag through `SharedCameraSession` if deletion loses its USB reply. See [SAFETY.md](SAFETY.md#imports-and-raw-conversion).
+
 ## From 0.8.2 to 0.9.0
 
 Existing Swift clients can keep using `CameraLink`, `FujiRawConverter` and Recipe Exchange v1. The public Swift API check against 0.8.2 passed. No change to the root package manifest, firmware allowlist or tether release policy is required.

@@ -2,11 +2,23 @@
 
 FujiKit refuses to guess wire encodings on untested camera bodies or firmware. Read-only inspection works broadly; slot writes require an explicit, hardware-verified profile in [`CameraCompatibility.swift`](../Sources/FujiKit/CameraCompatibility.swift).
 
+## Platform & Transport Verification Scope
+
+Hardware verification is scoped strictly to the platform and transport actually tested:
+
+| Platform / Transport | Verification Status | What is (and is not) verified |
+| --- | --- | --- |
+| **macOS USB (`fuji` CLI & `FujiKit` via `ImageCaptureCore`)** | **Hardware-verified** (for exact matrix rows below) | Backed by supervised `fuji qualify-usb --full` runs with restart checks in [`records/verified/`](../records/verified/). |
+| **iOS USB (`FujiKit` on iPhone/iPad via `ImageCaptureCore`)** | **Separate — independent downstream reports only** | Passing `fuji qualify-usb` on macOS does **not** automatically verify iOS hardware. iOS enforces separate `ICDeviceBrowser` control authorization, refuses unadvertised PTP opcodes/properties that macOS forwards (for example RAW conversion codes on some bodies), and has distinct app-lifecycle teardown behavior. iOS usage relies on independent downstream reports (such as [PR #27](https://github.com/maam00/fujikit/pull/27) and [Koma](ECOSYSTEM.md#swift-clients)), not FujiKit qualification records. |
+| **WebUSB (`browser/`)** | **Experimental / simulator-verified only** | **Zero FujiKit hardware verification** on any physical camera. The browser preview reuses the macOS firmware list only as a conservative safety allowlist; it does not verify WebUSB writes on hardware. Third-party WebUSB ports are listed separately under [Community reports](#community-reports-not-verified-by-fujikit). |
+| **Android USB (`examples/AndroidStarter/`)** | **Experimental / simulator-verified only (read-only)** | **Zero FujiKit hardware verification** on any Android device or physical camera, and zero USB slot write support. |
+| **BLE settings restore (modified slot writes & whole-file restore)** | **Experimental / blocked for production** | Unchanged BLE backup/restore was observed on X100VI `1.10`, and one lab-only modified single-slot trial (`--lab-single-slot-trial`) ran without a power-cycle check. Production modified BLE writes remain blocked on all bodies; `RestoreGuard` and other BLE restore paths are simulator-verified only. |
+
 ## Current Support Matrix
 
-Building a compatibility picker? The [USB slot catalog](../records/README.md#use-the-usb-slot-catalog-in-an-app) pairs exact firmware strings with the underlying test records and known model limitations.
+All **Verified** USB rows below reflect **macOS** hardware qualification via `fuji qualify-usb` (not iOS, WebUSB, or Android). Building a compatibility picker? The [USB slot catalog](../records/README.md#use-the-usb-slot-catalog-in-an-app) pairs exact firmware strings with the underlying test records and known model limitations.
 
-| Model | Firmware | USB Read & Backup | USB Slot Write (`C1`–`C7`) | BLE Backup | Wi-Fi Photo Import | BLE Modified Write |
+| Model | Firmware | macOS USB Read & Backup | macOS USB Slot Write (`C1`–`C7`) | BLE Backup | Wi-Fi Photo Import | BLE Modified Write |
 | --- | --- | --- | --- | --- | --- | --- |
 | **X100VI** | `1.10` | Verified | **Verified** | Verified (basic profile) | Verified (full-size JPEG `--last`) | Lab-only (`--lab-single-slot-trial`) |
 | **X100VI** | `1.31` | Verified | **Verified** (2026-12-02) | Secure pairing implemented (needs HW check) | Hidden-SSID WPA2 implemented (needs HW check) | Blocked |
@@ -149,9 +161,10 @@ For a port or fork, include the exact tool revision and host. Maintainers review
 
 ## Not on a Mac?
 
-FujiKit's `fuji` CLI runs on macOS only. Linux, Windows and ChromeOS owners can explore a community project.
+FujiKit's `fuji` CLI runs on macOS only. Other transports and ports currently have **zero FujiKit hardware verification**:
 
-- **[FilmKit Studio (stefanovazzocell's fork of FilmKit)](https://github.com/stefanovazzocell/filmkit)** runs in Chrome over WebUSB and includes a port of `qualify-usb`. Commit `25005b7` matched the core scenarios in an earlier trace. The [current trace](../conformance/) additionally requires a slot cursor read after selection. Review the port’s model checks separately before using hardware.
-- A record made with it is welcome in an Add Camera issue. It is listed under "Community reports". It does not make a firmware verified here, because it did not exercise FujiKit's own code or the macOS connection FujiKit uses.
+- **FujiKit experimental previews (`browser/` WebUSB and `examples/AndroidStarter/`):** both are **simulator-verified only**. Neither has been verified by FujiKit on a physical camera, and `examples/AndroidStarter/` is strictly read-only.
+- **[FilmKit Studio (stefanovazzocell's fork of FilmKit)](https://github.com/stefanovazzocell/filmkit)** runs in Chrome over WebUSB on Linux, Windows, and ChromeOS and includes a port of `qualify-usb`. Commit `25005b7` matched the core scenarios in an earlier trace. The [current trace](../conformance/) additionally requires a slot cursor read after selection. Review the port’s model checks separately before using hardware.
+- A record made with a third-party port is welcome in an Add Camera issue. It is listed under "Community reports". It does not make a firmware verified here, because it did not exercise FujiKit's own code or the macOS connection FujiKit uses.
 
 Writing your own port? [`conformance/`](../conformance/) has every command FujiKit sends, a description of the simulated camera, and a runner you can adapt.

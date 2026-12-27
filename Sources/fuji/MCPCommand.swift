@@ -72,6 +72,7 @@ struct CameraShowPayload: Codable, Sendable {
 
 struct LiveMCPExecutor: MCPToolExecutor {
     func call(name: String, arguments: [String: JSONValue]) async throws -> MCPToolResult {
+        try MCPServer.validateArguments(arguments, for: name)
         switch name {
         case "fuji_info":
             let timeout = Duration.seconds(arguments["timeout_seconds"]?.intValue ?? 15)
@@ -99,18 +100,15 @@ struct LiveMCPExecutor: MCPToolExecutor {
                 let diff = SlotDiff.compare(before: a, after: b, sourceA: fileA, sourceB: "inline recipes")
                 return try MCPToolResult.json(diff)
             }
+            // Resolve local inputs before starting USB discovery.
+            let target = try fileA.map { try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: $0)), pathLabel: $0) }
+                ?? inlineRecipes.map { try SlotDiff.loadSlotFields(from: JSONEncoder().encode($0), pathLabel: "inline recipes") }
             let timeout = Duration.seconds(arguments["timeout_seconds"]?.intValue ?? 15)
             let backup = try await fetchBackup(timeout: timeout)
             let liveFields = backup.slots.map(SlotFields.init(snapshot:))
-            if let inlineRecipes {
-                let target = try SlotDiff.loadSlotFields(from: try JSONEncoder().encode(inlineRecipes), pathLabel: "inline recipes")
-                let diff = SlotDiff.compare(before: liveFields, after: target, sourceA: "\(backup.model) (live)", sourceB: "inline recipes")
-                return try MCPToolResult.json(diff)
-            }
-            if let fileA {
-                let target = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: fileA)), pathLabel: fileA)
-                let diff = SlotDiff.compare(before: liveFields, after: target, sourceA: "\(backup.model) (live)", sourceB: fileA)
-                return try MCPToolResult.json(diff)
+            if let target {
+                return try MCPToolResult.json(SlotDiff.compare(before: liveFields, after: target,
+                    sourceA: "\(backup.model) (live)", sourceB: fileA ?? "inline recipes"))
             }
             let cross = SlotDiff.acrossSlots(liveFields)
             return try MCPToolResult.json(cross)
@@ -205,11 +203,7 @@ struct LiveMCPExecutor: MCPToolExecutor {
             guard let slot = arguments["slot"]?.intValue, (1...7).contains(slot) else {
                 throw CameraError.invalid("fuji_set requires 'slot' (integer 1-7)")
             }
-            let pairs = try assignments(arguments)
-            guard !pairs.contains(where: { $0.hasPrefix("-") || $0.contains("\0") }) else {
-                throw CameraError.invalid("Expected key=value assignments, without flags.")
-            }
-            _ = try SlotEdit.parse(pairs)
+            let pairs = try MCPServer.editAssignments(arguments)
             var args = ["set", "--slot", String(slot)] + pairs
             if arguments["dry_run"]?.boolValue == true { args.append("--dry-run") }
             if let backupsDir = arguments["backups_dir"]?.stringValue, !backupsDir.isEmpty {
@@ -225,7 +219,7 @@ struct LiveMCPExecutor: MCPToolExecutor {
                 throw CameraError.invalid("fuji_restore requires a 'backup_path' argument")
             }
             var args = ["restore", path]
-            if let value = arguments["slot"], value != .null {
+            if let value = arguments["slot"] {
                 guard case .int(let slot) = value, (1...7).contains(slot) else {
                     throw CameraError.invalid("fuji_restore slot must be an integer from 1 to 7.")
                 }
@@ -266,6 +260,7 @@ struct LiveMCPExecutor: MCPToolExecutor {
 
         case "fuji_import_wifi":
             var args = ["import-wifi"]
+            if arguments["require_original"]?.boolValue == true { args.append("--require-original") }
             if let last = arguments["last"]?.intValue {
                 args.append(contentsOf: ["--last", String(last)])
             }
@@ -337,36 +332,6 @@ struct LiveMCPExecutor: MCPToolExecutor {
         let summary: String
     }
 
-    private func assignments(_ arguments: [String: JSONValue]) throws -> [String] {
-        var pairs: [String] = []
-        if let changes = arguments["changes"]?.objectValue {
-            for key in changes.keys.sorted() {
-                let val = changes[key]!
-                let text: String
-                switch val {
-                case .string(let s): text = s
-                case .int(let i): text = String(i)
-                case .double(let d): text = Int(exactly: d).map(String.init) ?? String(d)
-                case .bool(let b): text = b ? "true" : "false"
-                default: throw CameraError.invalid("fuji_set change '\(key)' must be a string or number")
-                }
-                pairs.append("\(key)=\(text)")
-            }
-        }
-        if let list = arguments["assignments"]?.arrayValue {
-            for item in list {
-                guard let s = item.stringValue, !s.isEmpty else {
-                    throw CameraError.invalid("fuji_set 'assignments' must contain key=value strings")
-                }
-                pairs.append(s)
-            }
-        }
-        guard !pairs.isEmpty else {
-            throw CameraError.invalid("fuji_set requires 'changes' or 'assignments'")
-        }
-        return pairs
-    }
-
     private func propose(_ name: String, _ arguments: [String: JSONValue]) async throws -> MCPToolResult {
         let load = name == "fuji_propose_load"
         let common: Set<String> = ["backup_path", "protected_slots", "timeout_seconds"]
@@ -390,6 +355,8 @@ struct LiveMCPExecutor: MCPToolExecutor {
                 data = try JSONEncoder().encode(recipes)
             } else { throw CameraError.invalid("Supply exactly one recipes_path or recipes.") }
             let recipes = try SlotDiff.parseRecipes(from: data, pathLabel: input.recipes_path ?? "recipes", rejectOverflow: true)
+            // Validate file-backed inputs before opening a USB session for the snapshot.
+            for recipe in recipes { try recipe.validate() }
             let slots = input.slots ?? Array(1...recipes.count)
             guard slots.count == recipes.count else { throw CameraError.invalid("Provide one target slot per recipe.") }
             try SlotBackup.validateTargets(slots, protected: protected)
@@ -398,7 +365,7 @@ struct LiveMCPExecutor: MCPToolExecutor {
         } else {
             guard let slot = input.slot else { throw CameraError.invalid("Supply a slot for the proposed edit.") }
             try SlotBackup.validateTargets([slot], protected: protected)
-            let changes = try SlotEdit.parse(assignments(arguments))
+            let changes = try SlotEdit.parse(MCPServer.editAssignments(arguments))
             proposal = try await LookProposal.proposeSet(slot: slot, changes: changes, against: snapshot(), protectedSlots: protected)
         }
         return try .json(Review(proposal: proposal, summary: proposal.review))

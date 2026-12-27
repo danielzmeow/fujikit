@@ -13,7 +13,7 @@ public final class MockCameraLink: CameraLinking {
         case needsUSBMode
         /// Cable pulled while writing this slot (1-based).
         case unplugged(atSlot: Int)
-        /// The camera refuses this prop in every slot (e.g. clarity in burst mode); load still succeeds.
+        /// Refused recipe properties retain their prior bytes. A refused cursor or name stops the write.
         case rejects(propID: UInt16)
         /// Connected body running unverified firmware: `connect()` and `readSlots()` succeed, while `load` and
         /// `restore` refuse with the same `CameraCompatibility.requireUSBWrite` error as real hardware.
@@ -27,10 +27,14 @@ public final class MockCameraLink: CameraLinking {
     public let perSlot: Duration
 
     private let broadcaster = StateBroadcaster<CameraLinkState>(.searching)
-    private let connectedFlag = Mutex(false)
-    private let written = Mutex<[Int: Recipe]>([:])
+    private let connection = StateBroadcaster<Bool>(false)
+    private let generation = Mutex<UInt64>(0)
+    private let written = Mutex<[Int: (requested: Recipe, snapshot: SlotSnapshot)]>([:])
 
     /// - Parameters:
+    ///   - model: Simulated camera name.
+    ///   - scenario: Injected behavior for this session.
+    ///   - searchDelay: Simulated discovery latency.
     ///   - firmware: Optional firmware string reported in `deviceInfo` and backups. Defaults to `"mock"` (always
     ///     writable), or the scenario's firmware for `.readOnlyFirmware`. Passing an explicit non-`"mock"` firmware
     ///     enforces `CameraCompatibility.requireUSBWrite(model:firmware:)` on `load` and `restore`.
@@ -55,12 +59,34 @@ public final class MockCameraLink: CameraLinking {
     public var state: AsyncStream<CameraLinkState> { broadcaster.stream() }
     public var currentState: CameraLinkState { broadcaster.current }
 
-    /// What the pretend camera holds now, by slot.
-    public var slots: [Int: Recipe] { written.withLock { $0 } }
+    /// Connection status is independent of the last operation's state. An intentional
+    /// disconnect leaves that result intact, without reporting a failure or a new search.
+    public var isConnected: Bool { connection.current }
+
+    /// Replays the current connection status, then reports connects, disconnects and simulated unplugs.
+    public var connectionChanges: AsyncStream<Bool> { connection.stream() }
+
+    /// The recipe requested for each slot that returned a write report, including
+    /// partial writes. Use the report and readSlots() to see what actually landed.
+    public var slots: [Int: Recipe] { written.withLock { $0.mapValues(\.requested) } }
+
+    private func snapshot(_ slot: Int) -> SlotSnapshot {
+        if let stored = written.withLock({ $0[slot]?.snapshot }) { return stored }
+        let recipe = Recipe(name: "C\(slot)", filmSim: .provia)
+        let props = SlotEncoder.writes(for: recipe).map { RawProp(id: $0.propID, bytes: $0.bytes) }
+        return SlotSnapshot(slot: slot, name: recipe.slotName, rawProps: props)
+    }
+
+    private func endConnection() {
+        generation.withLock {
+            $0 &+= 1
+            if isConnected { connection.send(false) }
+        }
+    }
 
     public var deviceInfo: PTPDeviceInfo? {
         get async {
-            guard connectedFlag.withLock({ $0 }) else { return nil }
+            guard isConnected else { return nil }
             var info = PTPDeviceInfo()
             info.manufacturer = "FUJIFILM"
             info.model = model
@@ -81,16 +107,13 @@ public final class MockCameraLink: CameraLinking {
     }
 
     public func readSlots() async throws -> SlotBackup {
-        if !connectedFlag.withLock({ $0 }) { try await connect() }
-        let snapshots = (1...7).map { slot -> SlotSnapshot in
-            let recipe = written.withLock { $0[slot] } ?? Recipe(name: "C\(slot)", filmSim: .provia)
-            let props = SlotEncoder.writes(for: recipe).map { RawProp(id: $0.propID, bytes: $0.bytes) }
-            return SlotSnapshot(slot: slot, name: recipe.slotName, rawProps: props)
-        }
+        if !isConnected { try await connect() }
+        let snapshots = (1...7).map(snapshot)
         return SlotBackup(model: model, serial: "mock", firmware: firmware, slots: snapshots)
     }
 
     public func connect() async throws {
+        let expected = generation.withLock { $0 }
         broadcaster.send(.searching)
         try await Task.sleep(for: searchDelay)
         switch scenario {
@@ -101,8 +124,11 @@ public final class MockCameraLink: CameraLinking {
             broadcaster.send(.needsUSBMode)
             throw CameraError.needsUSBMode("mock")
         default:
-            connectedFlag.withLock { $0 = true }
-            broadcaster.send(.connected(model: model))
+            try generation.withLock {
+                guard $0 == expected else { throw CameraError.disconnected("session closed") }
+                if !isConnected { connection.send(true) }
+                broadcaster.send(.connected(model: model))
+            }
         }
     }
 
@@ -127,17 +153,14 @@ public final class MockCameraLink: CameraLinking {
             broadcaster.send(.failed(reason: e.reason))
             throw e
         }
-        if !connectedFlag.withLock({ $0 }) { try await connect() }
+        if !isConnected { try await connect() }
         try requireWritable()
         var reports: [FujiCamera.WriteReport] = []
-        let before = placements.map { p in
-            let recipe = written.withLock { $0[p.slot] } ?? Recipe(name: "C\(p.slot)", filmSim: .provia)
-            let props = SlotEncoder.writes(for: recipe).map { RawProp(id: $0.propID, bytes: $0.bytes) }
-            return SlotSnapshot(slot: p.slot, name: recipe.slotName, rawProps: props)
-        }
+        let expected = generation.withLock { $0 }
+        let before = placements.map { snapshot($0.slot) }
         let backup = SlotBackup(model: model, serial: "mock", firmware: firmware, slots: before)
         try onBackup(backup)
-        for p in placements {
+        for (p, previous) in zip(placements, before) {
             let slot = p.slot, look = p.recipe
             broadcaster.send(.writing(slot: slot, of: looks.count))
             do {
@@ -147,9 +170,15 @@ public final class MockCameraLink: CameraLinking {
                 broadcaster.send(.failed(reason: "cancelled"))
                 throw error
             }
-            if case .unplugged(let at) = scenario, at == slot {
-                connectedFlag.withLock { $0 = false }
+            if case .unplugged(let at) = scenario, at == slot { endConnection() }
+            if !isConnected || generation.withLock({ $0 != expected }) {
                 let e = CameraError.disconnected("camera unplugged")
+                onSlot(SlotReport(slot: slot, name: look.slotName, verdict: .failed(reason: e.reason)))
+                broadcaster.send(.failed(reason: e.reason))
+                throw e
+            }
+            if case .rejects(let id) = scenario, id == FujiProp.slot || id == FujiProp.name {
+                let e = CameraError.invalid(FujiCamera.refusalHint(id))
                 onSlot(SlotReport(slot: slot, name: look.slotName, verdict: .failed(reason: e.reason)))
                 broadcaster.send(.failed(reason: e.reason))
                 throw e
@@ -162,7 +191,18 @@ public final class MockCameraLink: CameraLinking {
                 rejected.append(FujiCamera.rejectHint[id] ?? "\(hex16(id))=\(p.bytes.hexString)")
                 hints.append(FujiCamera.refusalHint(id))
             }
-            written.withLock { $0[slot] = look }
+            // Store only accepted property writes. Preserve raw bytes as well as the
+            // app-facing recipe, including fields conditional on film simulation or WB.
+            var props = writes.map { RawProp(id: $0.propID, bytes: $0.bytes) }
+            if !rejected.isEmpty {
+                let prior = previous.rawProps
+                let accepted = props
+                props = SlotEncoder.writeOrder.compactMap { id in
+                    accepted.first { $0.id == id } ?? prior.first { $0.id == id }
+                }
+            }
+            let landed = SlotSnapshot(slot: slot, name: look.slotName, rawProps: props)
+            written.withLock { $0[slot] = (look, landed) }
             let report = FujiCamera.WriteReport(
                 slot: slot, name: look.slotName, written: writes, attempted: writes.count + rejected.count,
                 rejected: rejected, mismatched: [], hints: hints)
@@ -176,7 +216,7 @@ public final class MockCameraLink: CameraLinking {
     public func restore(_ backup: SlotBackup, protectedSlots: Set<Int> = [],
                         onBackup: @Sendable (SlotBackup) throws -> Void) async throws -> LoadReport {
         try SlotBackup.validateTargets(backup.slots.map(\.slot), protected: protectedSlots)
-        if !connectedFlag.withLock({ $0 }) { try await connect() }
+        if !isConnected { try await connect() }
         try requireWritable()
         try backup.requireSameCamera(as: SlotBackup(model: model, serial: "mock", firmware: firmware, slots: []))
         let placements = try backup.slots.map { slot -> FujiSettingsFile.LookPlacement in
@@ -225,12 +265,13 @@ public final class MockCameraLink: CameraLinking {
     public func applyLookLive(_ recipe: Recipe, only codes: Set<UInt16>?, onSnapshot: @Sendable (LiveSnapshot) throws -> Void) async throws -> LiveLookReport {
         let plan = LiveLook.plan(for: recipe, only: codes)
         guard !plan.isEmpty else { throw CameraError.invalid("Nothing to write: --only matched none of this look's codes.") }
-        if !connectedFlag.withLock({ $0 }) { try await connect() }
+        if !isConnected { try await connect() }
+        let expected = generation.withLock { $0 }
         let snapshot = LiveSnapshot(model: model, firmware: firmware, usbMode: 6, values: liveState, touched: plan.map(\.propID))
         try onSnapshot(snapshot)
         try await Task.sleep(for: perSlot)
-        if case .unplugged = scenario {
-            connectedFlag.withLock { $0 = false }
+        if case .unplugged = scenario { endConnection() }
+        if !isConnected || generation.withLock({ $0 != expected }) {
             let e = CameraError.disconnected("camera unplugged")
             broadcaster.send(.failed(reason: e.reason))
             throw e
@@ -241,7 +282,7 @@ public final class MockCameraLink: CameraLinking {
 
     @discardableResult
     public func restoreLive(_ snapshot: LiveSnapshot) async throws -> LiveRestoreReport {
-        if !connectedFlag.withLock({ $0 }) { try await connect() }
+        if !isConnected { try await connect() }
         let now = liveState
         let planned = LiveLook.restorePlan(snapshot, current: now)
         let first = planned.filter { w in !(now[w.propID].map { LiveLook.sameValue(w.propID, $0, w.bytes) } ?? false) }
@@ -254,6 +295,6 @@ public final class MockCameraLink: CameraLinking {
     }
 
     public func disconnect() async {
-        connectedFlag.withLock { $0 = false }
+        endConnection()
     }
 }

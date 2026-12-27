@@ -174,6 +174,8 @@ public actor CameraLink: CameraLinking {
 
     /// - Parameters:
     ///   - transport: usually `ImageCaptureTransport()`; tests pass a fake.
+    ///   - timing: Use camera settling intervals on hardware. Immediate timing is for fakes.
+    ///   - log: Local diagnostics. Keep device details private.
     ///   - searchTimeout: how long `connect()` waits for a camera before failing with `CameraError.noCamera`.
     public init(
         transport: any PTPTransport, timing: FujiCamera.Timing = .camera, searchTimeout: Duration = .seconds(60),
@@ -246,14 +248,10 @@ public actor CameraLink: CameraLinking {
         let targets = placements.sorted { $0.slot < $1.slot }
         let backup = try await snapshot(targets.map(\.slot))
         lastBackup = backup
-        guard let serial = backup.serial, !serial.isEmpty, let firmware = backup.firmware, !firmware.isEmpty else {
+        guard backup.hasCameraIdentity else {
             throw CameraError.invalid("The camera's identity could not be backed up. Nothing was written.")
         }
-        for (target, snapshot) in zip(targets, backup.slots) {
-            guard snapshot.isComplete(for: model) else {
-                throw CameraError.invalid("C\(target.slot) could not be fully backed up. Nothing was written.")
-            }
-        }
+        for slot in backup.slots { try slot.requireLosslessRestore(for: model) }
         try onBackup(backup) // Durable barrier: no name or value is written before this returns.
         var reports: [FujiCamera.WriteReport] = []
         for (p, before) in zip(targets, backup.slots) {
@@ -287,12 +285,10 @@ public actor CameraLink: CameraLinking {
         let info = await camera.deviceInfo
         try CameraCompatibility.requireUSBWrite(model: info.model, firmware: info.deviceVersion)
         try CameraCompatibility.requireRecipeModel(info.model)
+        for slot in backup.slots { try slot.requireLosslessRestore(for: info.model) }
         let fresh = try await snapshot(backup.slots.map(\.slot))
         try backup.requireSameCamera(as: fresh)
-        guard backup.slots.allSatisfy({ $0.isComplete(for: info.model) }),
-              fresh.slots.allSatisfy({ $0.isComplete(for: info.model) }) else {
-            throw CameraError.invalid("The saved slot backup is incomplete. Nothing was written.")
-        }
+        for slot in fresh.slots { try slot.requireLosslessRestore(for: info.model) }
         lastBackup = fresh
         try onBackup(fresh)
         let reports = try await camera.restore(backup.slots, checking: fresh.slots)

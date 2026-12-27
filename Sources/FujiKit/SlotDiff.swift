@@ -333,7 +333,7 @@ public enum SlotDiff {
         try parseRecipes(from: data, pathLabel: pathLabel, rejectOverflow: false)
     }
 
-    /// A reviewed proposal must never silently truncate its input to the first seven looks.
+    /// Use strict parsing for loads and proposals to avoid silently truncating the input to seven looks.
     public static func parseRecipes(from data: Data, pathLabel: String, rejectOverflow: Bool) throws -> [Recipe] {
         let decoder = JSONDecoder()
         if let single = try? decoder.decode(Recipe.self, from: data) {
@@ -351,7 +351,7 @@ public enum SlotDiff {
             throw CameraError.invalid("no slots or recipes found in \(pathLabel)")
         }
         if rejectOverflow && lookObjects.count > 7 {
-            throw CameraError.invalid("At most seven recipes fit in a proposal.")
+            throw CameraError.invalid("Expected at most seven recipes, found \(lookObjects.count). Nothing was written.")
         }
         let looks = try lookObjects.prefix(7).map {
             try decoder.decode(Recipe.self, from: JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed))

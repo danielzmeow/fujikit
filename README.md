@@ -1,63 +1,56 @@
 # FujiKit
 
-**An open-source Swift SDK, command-line tool and protocol reference for Fujifilm cameras.** Back up recipes over USB, transfer photos, or use a connected camera’s own processor to develop RAW files.
+**A zero-dependency Swift 6 SDK, macOS CLI, and hardware-verified wire protocol specification for Fujifilm cameras.** Back up and write custom film simulation slots (`C1`–`C7`) over USB, transfer photos over USB or camera Wi-Fi, or drive a connected camera’s own X-Processor for in-camera RAW conversion.
 
-[Camera compatibility](https://maam00.github.io/fujikit/) · [Swift starter](examples/SDKStarter) · [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Recipe Exchange](https://maam00.github.io/fujikit/recipes/) · [CLI quickstart](#quickstart-macos-cli)
+[Swift 6 SDK](#use-fujikit-in-your-swift-ios--macos-app) · [macOS CLI](#quickstart-macos-cli) · [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Compatibility](#camera-compatibility--adding-your-body) · [Safety](docs/SAFETY.md) · [Upgrading](docs/UPGRADING.md)
 
 > FujiKit is independent and has no affiliation with FUJIFILM Corporation.
+
+## Start here
+
+| Destination | What you get | Start |
+| --- | --- | --- |
+| **1. Swift 6 SDK (`FujiKit`)** | Zero-dependency Swift package for macOS 15+ and iOS 18+ (`ImageCaptureCore`, `CoreBluetooth`, `Network`, `Foundation`). USB custom slots, photo import, in-camera RAW conversion, BLE wake/backup, and `.dat` inspection. **Note:** macOS USB hardware verification in [`records/verified/`](records/verified/) does **not** automatically verify iOS hardware (see [platform scope](docs/COMPATIBILITY.md#platform--transport-verification-scope)). | [Add `FujiKit`](#use-fujikit-in-your-swift-ios--macos-app) · [Swift starter](examples/SDKStarter) · [Shared USB session](docs/SHARED-SESSION.md) · [Upgrade to `v0.9.1`](docs/UPGRADING.md#from-090-to-091) |
+| **2. macOS CLI (`fuji`)** | Apple Silicon binary via `brew install maam00/tap/fuji` (no Xcode required). Qualify firmware (`qualify-usb`), inspect/diff/backup/load slots (`backup`, `load`, `set`, `restore`), import photos (`import-usb`, `import-wifi`), develop RAFs (`rawconv`, `develop`), and connect agents via built-in stdio MCP (`fuji mcp`). | [Install & quickstart](#quickstart-macos-cli) · [Qualification guide](docs/QUALIFICATION-GUIDE.md) · [MCP & agent skill](#use-with-claude-code-codex-cursor-or-claude-desktop) |
+| **3. Protocol spec & conformance vectors** | Evidence-tagged wire specification for USB PTP, BLE, `FUJIFILMX-BACKUP`, and Wi-Fi PTP/IP, backed by verified hardware records and language-neutral conformance suites for Rust, TypeScript, Python, and other clients. | [`docs/FUJIFILM-PROTOCOL.md`](docs/FUJIFILM-PROTOCOL.md) · [`records/verified/`](records/verified/) · [`conformance/safety-contract.v1.json`](conformance/safety-contract.v1.json) · [`conformance/`](conformance/) |
+
+### What’s new in `v0.9.1`
+
+`v0.9.1` preserves all `v0.9.0` public declarations and labeled call sites (if your code stores an unlabeled reference like `let opener = transport.open`, disambiguate it as `transport.open(timeout:)` due to the additive `catalogTimeout:` overload). It adds lifecycle hooks to `ImageCaptureTransport` (`onChange`, `arrival`, `open(timeout:catalogTimeout:)`, safe mode-switch replacement, FIFO delegate ordering, and immediate task cancellation) and ships core safety fixes across imports, slot writes, and in-camera RAW conversion. See [UPGRADING.md](docs/UPGRADING.md#from-090-to-091) and [SAFETY.md](docs/SAFETY.md).
 
 ## Built with FujiKit
 
 [**Koma**](https://github.com/danielzmeow/Koma) uses the Swift SDK to transfer photos and manage custom slots. [**Cassini**](https://github.com/charlesbeaumont/cassini) develops X100VI RAW files on the camera from a Mac. [**Fujui**](https://github.com/gkarolyi/fujui) builds its SwiftUI editor against a simulated camera.
 
-Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/filmkit) ported USB qualification to WebUSB, [**OpenFugaku**](https://github.com/openfugaku/openfugaku-tools) implements the recipe format in Rust and [**Darkgrade**](https://github.com/darkgrade/darkgrade) adapted the wireless connection sequence in TypeScript.
+Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/filmkit) ported USB qualification to WebUSB, [**OpenFugaku**](https://github.com/openfugaku/openfugaku-tools) implements the recipe format in Rust, and [**Darkgrade**](https://github.com/darkgrade/darkgrade) adapted the wireless connection sequence in TypeScript.
 
 [Explore the projects and their source code](docs/ECOSYSTEM.md) · [Upgrade an existing app](docs/UPGRADING.md) · [Report an integration problem](https://github.com/maam00/fujikit/issues/new?template=integration.yml)
 
-## Build your own client
+### Core capabilities
 
-**Run a three-photo editing demo in one command.** [Download StudioStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/StudioStarter.zip), unzip and run `swift run` in its folder on macOS 15+ with Swift 6. Edit a look, preview three samples locally and request simulated JPEGs over one shared connection. The [source and tests](examples/StudioStarter) work without a camera. For TypeScript, Python and Rust, [download RecipeStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/RecipeStarter.zip).
-
-| Goal | Start here |
-| --- | --- |
-| Build a browser app | [TypeScript SDK](browser/) · [Try the virtual X100VI](https://maam00.github.io/fujikit/lab/#simulator) · [Download the offline kit](https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/FujiKit-Web.zip) · developer preview |
-| Build a camera app | [Add the Swift package](#use-fujikit-in-your-swift--ios--macos-app) · [Change and restore a simulated slot](examples/SDKStarter) |
-| Share USB between features | [Serialize slot and RAW workflows, then hand off to import](docs/SHARED-SESSION.md) |
-| Develop a folder of RAFs | [Plan and resume batches in Swift or the CLI](docs/BATCH-RAW.md) · [Single-image API](Sources/FujiKit/RawConv/FujiRawConverter.swift) |
-| Build a tethering client | [Recover a missing shutter reply](examples/TetherStarter) · [Rehearsal CLI](docs/TETHER.md) · [Read USB capabilities](Sources/FujiKit/Tether/TetherProbe.swift) |
-| Import photos over Wi-Fi | [Recover from a dropped download and skip duplicates](examples/WirelessStarter) |
-| Exchange recipes between apps | [v1 recipes and plans](docs/RECIPE-EXCHANGE.md) · [v2 archives with extended settings](docs/RECIPE-ARCHIVE.md) · [Test a parser](conformance/recipe-archive-v2) · [What survives a transfer?](conformance/clients/) |
-| Implement another client | [Wire protocol](docs/FUJIFILM-PROTOCOL.md) · [Compare USB command traces](conformance/) |
-| Inspect base settings on Android | [Read-only Android starter](examples/AndroidStarter/) · X-T50 1.32 developer preview with a simulated camera |
-| Check camera support | [Firmware catalog for apps](records/usb-slots-v1.json) · [Python lookup](examples/usb_catalog/) · [Preflight a report](examples/usb_catalog/preflight.py) · [Hardware evidence](records/) · [Qualify a camera](docs/QUALIFICATION-GUIDE.md) |
-| Preview X100VI looks offline | [Compare 20 simulations](https://maam00.github.io/fujikit/looks/) · [Optional Swift library](PreviewKit/) · [Python renderer and validation](benchmarks/) |
-| Back up a camera from a Mac | [Install the CLI](#quickstart-macos-cli) · [Check model and firmware](#camera-compatibility--adding-your-body) |
-
-### The toolkit
-
-Back up, diff, and write custom film simulation slots (`C1`-`C7`) over USB, try a look on the camera's live shooting state (experimental), pull full-size photos over camera Wi-Fi without Fujifilm's XApp, inspect `.dat` settings backups, and drive your camera's own X-Processor for authentic in-camera RAW conversion.
-
-- **Zero third-party dependencies:** pure Swift 6 (`ImageCaptureCore`, `CoreBluetooth`, `Network`, `Foundation`)
-- **Agent-native out of the box:** built-in stdio MCP server (`fuji mcp`), `--json` output, and an installable [`SKILL.md`](skills/fujikit/SKILL.md) for Claude Code, Codex, Cursor, and Claude Desktop
-- **iOS 18+ & macOS 15+ Swift Package:** zero `.unsafeFlags`, ready for Xcode or SwiftPM by version tag
-- **Camera safeguards** include an import-specific PTP allowlist, fresh undo backups for CLI slot changes, USB slot readback, and byte comparisons for guarded Bluetooth slot patches.
-- **Canonical wire spec included:** [FUJIFILM-PROTOCOL.md](docs/FUJIFILM-PROTOCOL.md) documents USB PTP, Bluetooth LE (basic and 1.30+ secure pairing), the `FUJIFILMX-BACKUP` binary format, checksums, and Wi-Fi PTP/IP with strict evidence labels
+- **Zero third-party dependencies:** pure Swift 6 (`ImageCaptureCore`, `CoreBluetooth`, `Network`, `Foundation`), zero `.unsafeFlags`, ready for Xcode or SwiftPM by version tag
+- **Hardware-verified macOS USB profiles:** exact model + firmware allowlist backed by reproducible test records in [`records/verified/`](records/verified/) and [`records/usb-slots-v1.json`](records/usb-slots-v1.json)
+- **Defense-in-depth camera & file safety:** `ReadOnlyPTP` import allowlist, atomic `O_NOFOLLOW | O_EXCL` staging + SHA-256 receipts, `FujiCamera` single-slot actor cursor lock, fresh undo backups for CLI slot changes, persist-and-validate before `DeleteObject` in `FujiRawConverter`, and byte-diffed `RestoreGuard` checks for BLE slot patches
+- **Agent-native out of the box:** built-in stdio MCP server (`fuji mcp`, plus `--proposal-only` with digest-bound `apply-proposal`), `--json` output, and an installable [`SKILL.md`](skills/fujikit/SKILL.md)
+- **Canonical wire spec & conformance fixtures:** [`docs/FUJIFILM-PROTOCOL.md`](docs/FUJIFILM-PROTOCOL.md) with strict evidence labels (`VERIFIED-HW`, `CODE`, `CITED`, `HYPOTHESIS`), [`conformance/qualify-usb.trace.json`](conformance/qualify-usb.trace.json), and [`conformance/safety-contract.v1.json`](conformance/safety-contract.v1.json)
 
 ---
 
-## Use `FujiKit` in Your Swift / iOS / macOS App
+## Use `FujiKit` in Your Swift (iOS & macOS) App
 
-Already using FujiKit? [Review the migration notes and test fixtures](docs/UPGRADING.md).
+Already using FujiKit? [Review the `v0.9.1` upgrade notes and test fixtures](docs/UPGRADING.md).
 
-Add `FujiKit` via Swift Package Manager.
+Add `FujiKit` via Swift Package Manager:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/maam00/fujikit.git", from: "0.9.0")
+    .package(url: "https://github.com/maam00/fujikit.git", from: "0.9.1")
 ]
 ```
 
-Start with a simulated camera. This example loads one recipe into the mock C1 slot and reports the readback result.
+> **macOS vs. iOS hardware note:** `FujiKit` builds for both macOS 15+ and iOS 18+, and `ImageCaptureTransport` supports both platforms. However, every record in [`records/verified/`](records/verified/) was captured on **macOS** via `fuji qualify-usb`. macOS USB verification does **not** automatically verify iOS hardware: iOS `ImageCaptureCore` has separate control authorization, app-lifecycle teardown, and stricter filtering of unadvertised PTP opcodes/properties. See [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md#platform--transport-verification-scope).
+
+Start with a simulated camera. This example loads one recipe into the mock `C1` slot and reports the readback result:
 
 ```swift
 import FujiKit
@@ -90,33 +83,30 @@ let report = try await link.load(looks: recipes) { slot in
 await link.disconnect()
 ```
 
-For real hardware, `CameraLink.usb()` uses ImageCaptureCore. The `load(looks:)` convenience method starts at C1 and does not save an undo file to disk. For explicit targets and a restorable backup, use [`load(placements:protectedSlots:onBackup:onSlot:)`](Sources/FujiKit/CameraLink.swift) and save the backup in `onBackup`. Throw if saving fails so the write stops before changing any slots.
+For real hardware, `CameraLink.usb()` uses `ImageCaptureTransport` (`ImageCaptureCore`). In `v0.9.1`, `ImageCaptureTransport` exposes additive lifecycle hooks (`onChange`, `arrival`, `open(timeout:catalogTimeout:)`, safe mode-switch replacement, and immediate task cancellation). The `load(looks:)` convenience method starts at `C1` and does not save an undo file to disk. For explicit targets and a restorable backup, use [`load(placements:protectedSlots:onBackup:onSlot:)`](Sources/FujiKit/CameraLink.swift) and save the backup in `onBackup`. Throw if saving fails so the write stops before changing any slots.
+
+### Swift Starters & Guides
+
+| Workflow | Start here |
+| --- | --- |
+| Change and restore a simulated slot | [`examples/SDKStarter`](examples/SDKStarter) |
+| Share USB across slot editing, RAW conversion, and card-reader import | [`docs/SHARED-SESSION.md`](docs/SHARED-SESSION.md) |
+| Develop a folder of RAFs in Swift or the CLI | [`docs/BATCH-RAW.md`](docs/BATCH-RAW.md) · [`FujiRawConverter.swift`](Sources/FujiKit/RawConv/FujiRawConverter.swift) |
+| Recover a dropped Wi-Fi import without duplicates | [`examples/WirelessStarter`](examples/WirelessStarter) |
+| Rehearse tethering recovery & inspect USB capabilities | [`examples/TetherStarter`](examples/TetherStarter) · [`docs/TETHER.md`](docs/TETHER.md) · [`TetherProbe.swift`](Sources/FujiKit/Tether/TetherProbe.swift) |
 
 ### Core Modules
 
 | Module | What it provides |
 | --- | --- |
-| **USB PTP** | `FujiCamera`, `CameraLink`, `ImageCaptureTransport`, `SlotEncoder`, `LiveControl`, `SlotDiff` |
+| **USB PTP** | `FujiCamera` (single-slot actor lock), `CameraLink`, `ImageCaptureTransport` (`onChange`, `arrival`, `open(timeout:catalogTimeout:)`), `SharedCameraSession`, `SlotEncoder`, `LiveControl`, `SlotDiff` |
 | **MCP Server** | `MCPServer` (pure Swift 6 JSON-RPC 2.0 stdio server, injectable `MCPToolExecutor`) |
 | **Bluetooth LE** | `FujiBluetoothLink`, `FujiBLEFlows`, basic & 1.30+ secure pairing, settings backup & Wi-Fi wake |
 | **Settings File (`.dat`)** | `FujiSettingsFile`, `SettingsLookPatch`, `RestoreGuard`: parse, probe, and narrow-patch `FUJIFILMX-BACKUP` files with incremental checksum updates |
-| **Wi-Fi & USB Import** | `PhotoImporter`, `FujiPTPIPTransport`, `FujiWifiWake`, `ReadOnlyPTP`, `ExifReader` |
+| **Wi-Fi & USB Import** | `PhotoImporter`, `ImportLibrary` (SHA-256 receipts), `FolderSource` (`O_NOFOLLOW \| O_EXCL`), `FujiPTPIPTransport`, `FujiWifiWake`, `ReadOnlyPTP`, `ExifReader` |
 | **Photo metadata** | `ExifReader`, `ShotLook`, `LookCounts`: the film simulation a frame was shot with, and frames shot (and kept) per simulation |
-| **In-Camera RAW Conv** | `FujiRawConverter`, `D185Profile`: drive Fujifilm's hardware X-Processor over USB |
+| **In-Camera RAW Conv** | `FujiRawConverter` (persist & validate before `DeleteObject`), `D185Profile`: drive Fujifilm’s hardware X-Processor over USB |
 | **Safety & Qualification** | `CameraCompatibility`, `USBQualification`, `SlotBackup`, `CameraCheck` |
-
----
-
-## The Fujifilm Wire Protocol Reference
-
-**[Read the wire protocol](docs/FUJIFILM-PROTOCOL.md)** · [Test a USB port](conformance/) · [Check recipe interoperability](conformance/recipe-v1/)
-
-Every fact in the spec is tagged with its exact evidence level (`VERIFIED-HW`, `CODE`, `CITED`, or `HYPOTHESIS`):
-- USB PTP `D18C`-`D1A4` slot registers, gating rules, monochrome skip sets, and the Grain-Off `1 -> 6/7` readback quirk
-- macOS `ptpcamerad` exclusive-claim behavior
-- Bluetooth LE GATT tables, basic (4-byte key) vs. secure (1.30+ LE bonding + `f557d96b` status echo), and chunked zlib backup/restore framing
-- `FUJIFILMX-BACKUP` binary layout (`0xF800`-`0x11000`), volatile regions, and checksum model at `0x108`
-- Wi-Fi PTP/IP gallery session handshake, handle priming (`GetObjectInfo` before `GetPartialObject`), and EXIF date probing
 
 ---
 
@@ -139,9 +129,20 @@ make install PREFIX="$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+### Core CLI commands at a glance
+
+| Command | What it does |
+| --- | --- |
+| `fuji qualify-guide` / `fuji qualify-usb` | Check compatibility and run the supervised USB slot qualification test (`--rehearse` runs offline) |
+| `fuji info` / `fuji show` / `fuji diff` | Read-only camera, firmware, and `C1`–`C7` slot inspection (`--json` supported) |
+| `fuji backup` | Save all custom slots to a private timestamped JSON backup |
+| `fuji load` / `fuji set` / `fuji restore` | Guarded USB slot writes and exact restore (takes a fresh undo backup first; `load` supports `--dry-run`, `--slot`, `--protect`; `set` supports `--dry-run`, `--slot`; `restore` supports `--slot`) |
+| `fuji import-usb` / `fuji import-wifi` | Read-only photo transfer (`ReadOnlyPTP`) with local staging, resume, and SHA-256 manifest verification |
+| `fuji rawconv` / `fuji develop` | In-camera X-Processor RAW conversion (`develop` defaults to an offline plan; `--camera` opts into USB; `--rehearse` runs offline) |
+
 ### Try a recipe without a camera
 
-Homebrew installs the `fuji` command. To use the sample recipes below, run these commands once in an empty folder. If you built from source, the [recipes](examples/recipes) are already in your checkout. Skip the downloads and work from the repository root.
+Homebrew installs the `fuji` command. To use the sample recipes below outside a git checkout, fetch them once into an empty folder. If you built from source, the [recipes](examples/recipes) are already in your checkout.
 
 ```sh
 mkdir -p examples/recipes
@@ -170,7 +171,7 @@ fuji shoot --rehearse --dest ./frames --json
 
 Both workflows build on [kostanye’s FujiKit fork](https://github.com/kostanye/fujikit). See [the community directory](docs/ECOSYSTEM.md) for the original implementations and limits.
 
-### Inspect your camera
+### Inspect, back up, and load custom slots
 
 Set **MENU → NETWORK/USB SETTING → CONNECTION MODE → USB RAW CONV./BACKUP RESTORE**, then plug in over USB.
 
@@ -184,26 +185,21 @@ fuji show --json
 # Spot setting drift across C1-C7, or preview changes before writing
 fuji diff
 fuji diff examples/recipes/classic-chrome-day.json
-```
 
-### Back up and change custom slots
-
-Run `fuji backup` to save all seven slots. Both `--dry-run` previews work offline, so you can check the targets even before plugging in.
-
-```sh
+# Back up all seven slots and preview writes offline before touching the camera
 fuji backup
 fuji load examples/recipes/classic-chrome-day.json --dry-run
 fuji load examples/recipes/street-chrome.json --slot 7 --protect 1,2 --dry-run
 ```
 
-**These commands write to your camera.** Choose one only after checking the target slots. The first replaces C1–C3. The second writes just C7 and explicitly protects C1 and C2.
+**These commands write to your camera.** Choose one only after checking the target slots. The first replaces `C1`–`C3`. The second writes just `C7` and explicitly protects `C1` and `C2`.
 
 ```sh
 fuji load examples/recipes/classic-chrome-day.json
 fuji load examples/recipes/street-chrome.json --slot 7 --protect 1,2
 ```
 
-### More examples
+### More CLI examples
 
 Run individual commands as needed. Replace sample backup and photo paths with your own files.
 
@@ -254,6 +250,26 @@ Run `fuji --help` for all subcommands.
 
 ---
 
+## The Fujifilm Wire Protocol Reference & Conformance
+
+**[Read `docs/FUJIFILM-PROTOCOL.md`](docs/FUJIFILM-PROTOCOL.md)** · [Hardware records](records/verified/) · [Firmware catalog JSON](records/usb-slots-v1.json) · [Conformance suites](conformance/)
+
+Every fact in the specification is tagged with its exact evidence level (`VERIFIED-HW`, `CODE`, `CITED`, or `HYPOTHESIS`):
+- USB PTP `D18C`–`D1A4` slot registers, gating rules, monochrome skip sets, and the Grain-Off `1 -> 6/7` readback quirk
+- macOS `ptpcamerad` exclusive-claim behavior
+- Bluetooth LE GATT tables, basic (4-byte key) vs. secure (1.30+ LE bonding + `f557d96b` status echo), and chunked zlib backup/restore framing
+- `FUJIFILMX-BACKUP` binary layout (`0xF800`–`0x11000`), volatile regions, and checksum model at `0x108`
+- Wi-Fi PTP/IP gallery session handshake, handle priming (`GetObjectInfo` before `GetPartialObject`), and EXIF date probing
+
+Building a client in Rust, TypeScript, Python, or another language? Verify against the canonical portable fixtures in [`conformance/`](conformance/):
+- **USB qualification trace:** [`conformance/qualify-usb.trace.json`](conformance/qualify-usb.trace.json) (12 simulated scenarios)
+- **Executable safety contract:** [`conformance/safety-contract.v1.json`](conformance/safety-contract.v1.json) (USB slot writes, import allowlist, BLE GATT guard)
+- **Portable protocol fixtures:** [`conformance/ble-wake-v1/`](conformance/ble-wake-v1/) (BLE AP-wake state machine), [`conformance/x-t4-usb-v1/`](conformance/x-t4-usb-v1/) (X-T4 slot preflight), and [`conformance/raw-usb.v1.json`](conformance/raw-usb.v1.json) (USB RAW conversion sequence)
+- **Recipe interchange:** [Recipe Exchange v1](docs/RECIPE-EXCHANGE.md) ([vectors](conformance/recipe-v1/)) and [Recipe Archive v2](docs/RECIPE-ARCHIVE.md) ([adapters](conformance/recipe-archive-v2/), [client survival matrix](conformance/clients/), or download the standalone [RecipeStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/RecipeStarter.zip))
+- **Firmware lookup helpers:** [`records/usb-slots-v1.json`](records/usb-slots-v1.json), [Python lookup](examples/usb_catalog/), and [report preflight](examples/usb_catalog/preflight.py)
+
+---
+
 ## Use with Claude Code, Codex, Cursor, or Claude Desktop
 
 FujiKit ships a **zero-dependency stdio MCP server** inside the `fuji` binary plus a standard [`skills/fujikit/SKILL.md`](skills/fujikit/SKILL.md).
@@ -277,7 +293,7 @@ Exposed MCP tools (with `readOnlyHint` and `destructiveHint` annotations; `fuji_
 - **Read-only:** `fuji_info`, `fuji_show`, `fuji_diff`, `fuji_settings_probe`, `fuji_extract`, `fuji_look_counts`, `fuji_project`
 - **Proposals:** `fuji_propose_load`, `fuji_propose_set` return a review summary and a digest-bound proposal inline. They read slots or an offline backup without saving files or changing slot contents.
 - **Local files** — `fuji_backup` creates a new private JSON file under `backups/`. `fuji_import_wifi` switches the Mac to the camera network for the transfer and copies photos locally.
-- **RAW conversion** — `fuji_rawconv` uploads a RAF, writes the D185 conversion profile and D183 trigger, downloads the result and requests deletion of the transient rendered object. It leaves C1–C7 alone.
+- **RAW conversion** — `fuji_rawconv` uploads a RAF, writes the `D185` conversion profile and `D183` trigger, downloads and locally persists/validates the result, and only then requests deletion of the transient rendered object. It leaves `C1`–`C7` alone.
 - **Guarded camera writes & undo:** `fuji_load` (supports `slots`, `protected_slots`, `dry_run: true`, mandatory fresh backup), `fuji_set`, `fuji_restore`
 - **Experimental (live C0):** `fuji_look_live`, `fuji_look_restore`
 
@@ -308,11 +324,11 @@ npx skills add maam00/fujikit
 
 ## Camera Compatibility & Adding Your Body
 
-**Inspection** with `info`, `show`, `diff`, `backup`, `settings-probe` and `props --read` leaves slot contents unchanged. Reading live slots moves the USB edit cursor (D18C).
+**Inspection** with `info`, `show`, `diff`, `backup`, `settings-probe` and `props --read` leaves slot contents unchanged. Reading live slots moves the USB edit cursor (`D18C`).
 
-**Verified slot writes** are strictly allowlisted by exact model + firmware so FujiKit never guesses wire encodings on an untested body:
+**Verified slot writes** are strictly allowlisted by exact model + firmware so FujiKit never guesses wire encodings on an untested body. All **Verified** USB entries below come from **macOS** runs of `fuji qualify-usb`; iOS hardware, WebUSB, and Android USB are tracked separately in [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md#platform--transport-verification-scope) (zero FujiKit hardware verification on WebUSB or Android).
 
-| Body | Firmware | USB Read / Diff / Backup | USB Slot Writes (`C1`-`C7`) | BLE Backup / Wi-Fi Import | BLE Modified Writes |
+| Body | Firmware | macOS USB Read / Diff / Backup | macOS USB Slot Writes (`C1`-`C7`) | BLE Backup / Wi-Fi Import | BLE Modified Writes |
 | --- | --- | --- | --- | --- | --- |
 | **X100VI** | `1.10` | Verified | **Verified** (write, readback, exact restore, restart) | Verified (basic BLE + Wi-Fi JPEG pull) | Experimental lab only |
 | **X100VI** | `1.31`, `1.32` | Verified | **Verified** (write, readback, exact restore, restart; `1.32` by owner in [#32](https://github.com/maam00/fujikit/issues/32)) | Secure BLE + hidden-SSID Wi-Fi implemented (untested on HW) | Blocked |
@@ -352,44 +368,56 @@ See **[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)** and open an **[Add Came
 
 ### Not on a Mac, or porting the qualification flow?
 
-`fuji` is macOS-only. [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md#not-on-a-mac) points to a WebUSB port that runs in Chrome on Linux and Windows. [`conformance/`](conformance/) publishes every command `qualify-usb` sends so any port can check itself against FujiKit, and [`records/`](records/) holds the hardware records behind the table above.
+`fuji` is macOS-only. [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md#not-on-a-mac) points to community WebUSB work and notes the limits of FujiKit’s own experimental browser and Android prototypes. [`conformance/`](conformance/) publishes every command `qualify-usb` sends so any port can check itself against FujiKit, and [`records/`](records/) holds the hardware records behind the table above.
 
 ---
 
 ## Safety Guarantees
 
-The safeguards depend on the workflow. See [SAFETY.md](docs/SAFETY.md) for details.
+The safeguards depend on the workflow. See [SAFETY.md](docs/SAFETY.md) for the full `v0.9.1` invariants.
 
-1. **Photo import** uses `ReadOnlyPTP` to block destructive operations before transmission. It permits specific transfer session switches. RAW conversion uses a separate protocol with the temporary object cleanup described above.
-2. **USB slot changes** via CLI `load`, `set`, `restore` and `apply-proposal` save a fresh slot bank before overwriting slot contents. `restore` requires a matching model, serial and firmware. These backups cover readable slot properties. They do not capture all camera settings. Low-level SDK callers must arrange their own persistence.
-3. **Bluetooth slot patches** use `RestoreGuard` to restrict byte differences to selected slot records and the 16-bit checksum. Whole-camera settings replacement has a separate workflow and can overwrite unrelated settings.
-4. **USB verification** compares accepted slot writes with readback, including the documented Grain Off equivalents 1, 6 and 7. Proposal execution adds a full-bank comparison. A failed or interrupted write can leave partial changes.
+1. **Photo import** uses `ReadOnlyPTP` to block destructive camera operations before transmission, traverses directories with descriptor-pinned `O_DIRECTORY | O_NOFOLLOW` + exclusive `O_CREAT | O_EXCL` / `RENAME_EXCL` publication (`FolderSource` / `SourceDownload` / `PartialFile`), binds `.part` resume state to transfer identity, and records SHA-256 receipts (`contentSHA256`) in `ImportLibrary` manifests.
+2. **USB slot changes** via CLI `load`, `set`, `restore` and `apply-proposal` save a fresh slot bank before overwriting slot contents and refuse slots whose saved settings (such as `DR Auto`) cannot be losslessly restored. `FujiCamera` enforces a single-slot actor lock (`cursorBusy`) across `await` boundaries and confirms the `D18C` edit cursor immediately after selection, followed by full readback verification. `restore` requires a matching model, serial and firmware. Low-level SDK callers must arrange their own durable backup persistence.
+3. **In-camera RAW conversion (`FujiRawConverter`)** validates downloaded JPEGs structurally and through `CGImageSource` (`isCompleteJPEG`), runs any caller-supplied `beforeCleanup` persistence hook first (`fuji rawconv` always saves and verifies on disk before cleanup; SDK callers should supply `beforeCleanup` when durable persistence is required), re-verifies RAW mode (`D16E = 6`) and the unchanged handle set before sending `DeleteObject`, and preserves the rendered JPEG + `cleanupUnconfirmed` flag if deletion loses its USB reply.
+4. **Bluetooth slot patches & USB readback:** `RestoreGuard` restricts BLE slot-patch byte differences to selected slot records and the 16-bit checksum (production modified BLE writes remain blocked). USB verification compares accepted slot writes with readback, including the documented Grain Off equivalents `1`, `6` and `7`. Proposal execution adds a full-bank comparison.
 
 ---
 
-## Optional Mac reference app
+## Experimental & Research Tools
 
-**[Darkroom](Apps/Darkroom)** is our optional Mac reference app. It connects [Dial In](https://github.com/maam00/dialin-tools), the RAW converter and a local photo editor. [Try the example](https://maam00.github.io/fujikit/darkroom.html) or [install the preview](Apps/Darkroom/PACKAGING.md). It has a separate Swift package. Neither the SDK nor the CLI requires it.
+The tools below live **outside** the core `FujiKit` Swift package and `fuji` CLI. Neither the Swift SDK nor the CLI depends on them, and **none of the browser/WebUSB or Android prototypes have been hardware-verified by FujiKit** (simulator-verified only; browser and Python packages are built locally from source and are not published on npm or PyPI).
+
+| Tool | Scope & status | Links |
+| --- | --- | --- |
+| **Browser Lab & WebUSB SDK** | Experimental TypeScript/WebUSB prototype and virtual X100VI workbench. **Simulator-verified only** — zero hardware verification on physical cameras; build locally from `browser/` (not on npm). | [Browser Lab](https://maam00.github.io/fujikit/lab/) · [Virtual X100VI](https://maam00.github.io/fujikit/lab/#simulator) · [`browser/`](browser/) · [Offline kit release](https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/FujiKit-Web.zip) |
+| **Recipe Exchange Web Editor** | Static browser editor and validator for Recipe Exchange v1 files. Runs entirely client-side with zero network calls. | [Recipe Exchange](https://maam00.github.io/fujikit/recipes/) · [v1 spec](docs/RECIPE-EXCHANGE.md) · [v2 archives](docs/RECIPE-ARCHIVE.md) |
+| **Offline Film Simulation Previews (`PreviewKit` & `benchmarks/`)** | Approximate offline previews of 20 measured X100VI looks, plus an X-Trans sensor experiment and local Python benchmark/calibration scripts (`benchmarks/`, installed locally from checkout — not on PyPI). | [Looks gallery](https://maam00.github.io/fujikit/looks/) · [Sensor experiment](https://maam00.github.io/fujikit/sensor.html) · [`PreviewKit/`](PreviewKit/) · [`benchmarks/`](benchmarks/) · [`examples/StudioStarter`](examples/StudioStarter) ([ZIP](https://github.com/maam00/fujikit/releases/download/v0.9.0/StudioStarter.zip)) |
+| **Darkroom for Mac** | Optional reference Mac app connecting [Dial In](https://github.com/maam00/dialin-tools), in-camera RAW conversion, and local photo layouts. Separate Swift package. | [`Apps/Darkroom`](Apps/Darkroom) · [Packaging notes](Apps/Darkroom/PACKAGING.md) |
+| **Android Read-Only Starter** | Experimental read-only base-settings reader targeting X-T50 1.32. **Simulator-verified only** — zero physical camera verification and zero USB write support. | [`examples/AndroidStarter/`](examples/AndroidStarter/) |
 
 ---
 
 ## Development
 
 ```sh
-# Run the core offline test suite without a camera
+# Run the core offline Swift test suite without a camera
 make test
 
-# Check the public Swift API and run both sample clients
-swift package diagnose-api-breaking-changes v0.7.1 --products FujiKit
+# Check the public Swift API against v0.9.0 and run sample clients
+swift package diagnose-api-breaking-changes v0.9.0 --products FujiKit
 swift test --package-path examples/SDKStarter
 swift test --package-path examples/WirelessStarter
+swift test --package-path examples/TetherStarter
 
-# Check the web examples, recipe exchange and WebUSB simulator with Node 22
+# Run lightweight Node 22 and Python stdlib conformance checks (no npm install required)
 node --test Tests/RecipeSite/*.test.cjs conformance/recipe-v1/check.test.mjs conformance/examples/filmkit-studio.test.mjs
 node conformance/recipe-v1/check.mjs --reference
+node conformance/clients/check.mjs
+node --test conformance/recipe-archive-v2/check.test.mjs
+node conformance/recipe-archive-v2/check.mjs --reference
 python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'
 
-# Build the CLI with embedded Info.plist
+# Build the CLI with embedded Info.plist and verify offline examples
 make build
 make verify-plist
 scripts/verify-camera-examples.sh .build/release/fuji

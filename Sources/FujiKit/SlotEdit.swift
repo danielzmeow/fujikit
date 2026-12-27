@@ -344,9 +344,13 @@ public enum SlotEdit {
             return Outcome(slot: slot, before: before, after: before, changes: [], report: nil, backupPath: nil, missed: [], stray: [],
                            otherSlotsChanged: [])
         }
+        try before.requireLosslessRestore(for: backup.model)
+        guard backup.hasCameraIdentity else {
+            throw CameraError.invalid("C\(slot) lacks a restorable backup or camera identity. Nothing was written.")
+        }
         let path = try keepBackup(backup)
         log("backed up C1–C\(backup.slots.count) → \(path)")
-        let report = try await cam.writeSlot(slot, name: plan.name, values: plan.values, base: before.rawProps)
+        let report = try await cam.writeChecked(before, name: plan.name, values: plan.values)
 
         let fresh = try await cam.readAll()
         guard let after = fresh.first(where: { $0.slot == slot }) else {

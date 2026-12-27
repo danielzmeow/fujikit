@@ -60,8 +60,116 @@ struct QualificationGuideTests {
         let session = try #require(FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil).first)
         let simulated = try record(in: session, "simulation.json")
         #expect(!simulated.supervised && simulated.checks.allPassed)
+        #expect(!FileManager.default.fileExists(atPath: session.appendingPathComponent("backup.json.recovery.json").path))
+        let fake = FakePTPCamera()
+        let restore = CLI.Options(["restore", session.appendingPathComponent("backup.json").path, "--slot", "7", flag,
+                                   "--record", session.appendingPathComponent("pending.json").path, "--backups", root.path])
+        await #expect(throws: CameraError.self) { try await CLI.restore(restore, transport: fake) }
+        #expect(await !fake.opened)
         #expect(try !record(in: session, "pending.json").supervised)
         #expect(!FileManager.default.fileExists(atPath: session.appendingPathComponent("record.json").path))
+    }
+
+    @Test func recoveryRequiresExactReceiptCameraAndExplicitLastSlot() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let camera = FakePTPCamera()
+        let original = await camera.slots
+        let session = try await pause(camera)
+        let backup = session.appendingPathComponent("backup.json")
+        let receipt = session.appendingPathComponent("backup.json.recovery.json")
+        let attrs = try FileManager.default.attributesOfItem(atPath: receipt.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        let saved = try Data(contentsOf: backup)
+        let valid = try Data(contentsOf: receipt)
+        let args = ["restore", backup.path, "--backups", root.path]
+        let correct = CLI.Options(args + [flag, "--slot", "7"])
+        let count = await camera.writes.count
+        for extra in [[flag], [flag, "--slot", "1"], ["--slot", "7"]] {
+            let options = CLI.Options(args + extra)
+            await #expect(throws: CameraError.self) { try await CLI.restore(options, transport: camera) }
+        }
+        let other = RehearsalSlotCamera(firmware: "1.33")
+        await #expect(throws: CameraError.self) { try await CLI.restore(correct, transport: other) }
+        #expect(await other.log.isEmpty)
+        await camera.configure { $0.firmware = "1.32" }
+        await #expect(throws: CameraError.self) { try await CLI.restore(correct, transport: camera) }
+        await camera.configure { $0.firmware = "1.33" }
+        try (saved + Data(" ".utf8)).write(to: backup)
+        await #expect(throws: CameraError.self) { try await CLI.restore(correct, transport: camera) }
+        try saved.write(to: backup)
+        try Data("{".utf8).write(to: receipt)
+        let fallback = CLI.Options(args + [flag, "--slot", "7", "--record", session.appendingPathComponent("pending.json").path])
+        await #expect(throws: CameraError.self) { try await CLI.restore(fallback, transport: camera) }
+        for (field, value) in ["target": "C1", "session": "different", "model": "X-T5", "firmware": "1.32",
+                               "backupSHA256": "different", "format": "unknown", "supervised": "false"] {
+            var changed = try #require(JSONSerialization.jsonObject(with: valid) as? [String: Any])
+            changed[field] = value
+            try JSONSerialization.data(withJSONObject: changed, options: [.sortedKeys]).write(to: receipt)
+            await #expect(throws: CameraError.self) { try await CLI.restore(correct, transport: camera) }
+        }
+        #expect(await camera.writes.count == count)
+        try valid.write(to: receipt)
+        try await CLI.restore(correct, transport: camera)
+        #expect(await camera.slots == original)
+        #expect(await camera.writes.dropFirst(count).filter { $0.propID == FujiProp.name }.count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix("slots-before-restore-") })
+        #expect(CameraCompatibility.usbWriteStatus(model: "X100VI", firmware: "1.33") == .readOnly)
+    }
+
+    @Test func legacyRecoveryBindsTheNativeRecordToTheSameBankAndSession() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let camera = FakePTPCamera()
+        let original = await camera.slots
+        let session = try await pause(camera)
+        try FileManager.default.removeItem(at: session.appendingPathComponent("backup.json.recovery.json"))
+        let path = session.appendingPathComponent("pending.json")
+        let good = try record(in: session, "pending.json")
+        let args = ["restore", session.appendingPathComponent("backup.json").path, "--backups", root.path, flag, "--slot", "7"]
+        let missing = CLI.Options(args)
+        let supplied = CLI.Options(args + ["--record", path.path])
+        let count = await camera.writes.count
+        await #expect(throws: CameraError.self) { try await CLI.restore(missing, transport: camera) }
+        for key in ["target", "supervised", "backup", "host", "transport", "tool", "model", "version", "digest", "completed"] {
+            var bad = good
+            switch key {
+            case "target": bad.target = "malformed"
+            case "supervised": bad.supervised = false
+            case "backup": bad.backupBeforeWrite = false
+            case "host": bad.host = QualifyCLI.host(true)
+            case "transport": bad.transport = "bluetooth"
+            case "tool": bad.tool = "other"
+            case "model": bad.model = "X-T5"
+            case "version": bad.firmware = "1.32"
+            case "digest": bad.backupSHA256 = String(repeating: "0", count: 64)
+            default: bad.result = .qualified
+            }
+            try bad.jsonData().write(to: path)
+            await #expect(throws: CameraError.self) { try await CLI.restore(supplied, transport: camera) }
+        }
+        #expect(await camera.writes.count == count)
+        try good.jsonData().write(to: path)
+        try await CLI.restore(supplied, transport: camera)
+        #expect(await camera.slots == original)
+    }
+
+    @Test func receiptFailureStopsBeforeAnyContentWrite() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = FakePTPCamera()
+        let camera = FujiCamera(transport: fake, timing: .immediate)
+        try await camera.connect()
+        let path = root.appendingPathComponent("backup.json").path
+        try QualifyCLI.keepPrivate(Data([1]), path + ".recovery.json")
+        do {
+            _ = try await USBQualification.run(camera, qualifyUnverifiedFirmware: true, host: QualifyCLI.host(false)) { backup, bytes in
+                try QualificationRecovery.save(backup, bytes: bytes, at: path, rehearse: false)
+                return path
+            }
+            Issue.record("Qualification started without a recovery receipt")
+        } catch {
+            #expect(FileManager.default.fileExists(atPath: path))
+            #expect(try Data(contentsOf: URL(fileURLWithPath: path + ".recovery.json")) == Data([1]))
+        }
+        #expect(await fake.writes.allSatisfy { $0.propID == FujiProp.slot })
     }
 
     @Test func resumedTestRestoresTheCameraWithPrivateBackupAndRedactedRecord() async throws {

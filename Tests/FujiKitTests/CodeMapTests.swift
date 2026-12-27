@@ -66,6 +66,48 @@ struct CodeMapTests {
         #expect(try CodeMap.probes(codes: all, only: [.filmSim]).allSatisfy(\.isControl))
     }
 
+    @Test("The SDK sweep cannot use the rehearsal label to bypass the firmware gate")
+    func unknownFirmware() async throws {
+        let fake = RehearsalSlotCamera(firmware: "9.99")
+        await #expect(throws: CameraError.self) { try await sweep(fake, only: [.filmSim]) }
+        #expect(await fake.log.allSatisfy { !$0.hasPrefix("set ") })
+    }
+
+    @Test("A probe needs a restorable target and camera identity before saving or writing")
+    func incompleteBackup() async throws {
+        for blank in [false, true] {
+            let fake = FakePTPCamera(firmware: "1.32")
+            await fake.configure {
+                if blank { $0.serialNumber = "  " }
+                else { $0.rejectReadProps = [FujiProp.filmSimulation] }
+            }
+            let cam = FujiCamera(transport: fake, timing: .immediate)
+            try await cam.connect()
+            let store = CodeMapStore()
+            await #expect(throws: CameraError.self) {
+                try await CodeMap.run(cam, slot: 7, probes: CodeMap.probes(codes: oct9Codes, only: [.filmSim]),
+                                      codes: oct9Codes, save: store.savers)
+            }
+            #expect(store.labels.isEmpty)
+            #expect(await fake.writes.allSatisfy { $0.propID == FujiProp.slot })
+        }
+    }
+
+    @Test("An edit during the backup stops the first probe and any recovery writes")
+    func changedDuringBackup() async throws {
+        let transport = EditedDuringBackup()
+        let cam = FujiCamera(transport: transport, timing: .immediate)
+        try await cam.connect()
+        let store = CodeMapStore()
+        await #expect(throws: CameraError.self) {
+            try await CodeMap.run(cam, slot: 7, probes: CodeMap.probes(codes: oct9Codes, only: [.filmSim]),
+                                  codes: oct9Codes, save: store.savers)
+        }
+        #expect(store.labels == ["slots", "settings-before"])
+        #expect(try await cam.readSlot(7).name == "Newer")
+        #expect(await transport.camera.log.filter { $0.hasPrefix("set ") }.count == 1)
+    }
+
     @Test("A full sweep: backups first, every code read, guesses checked, C7 put back byte for byte")
     func sweep() async throws {
         let fake = RehearsalSlotCamera()
@@ -200,5 +242,21 @@ private actor HiddenMemoryTransport: PTPTransport {
             }
         }
         return result
+    }
+}
+
+private actor EditedDuringBackup: PTPTransport {
+    let camera = RehearsalSlotCamera()
+    var edited = false
+    func open(timeout: Duration) async throws { try await camera.open(timeout: timeout) }
+    func close() async { await camera.close() }
+    func transact(_ op: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult {
+        let reply = try await camera.transact(op, params: params, dataOut: dataOut, timeout: timeout)
+        if op == PTP.Op.getObject, !edited {
+            edited = true
+            _ = try await camera.command(PTP.Op.setDevicePropValue, [UInt32(FujiProp.slot)], sending: PTPPack.u16(7))
+            _ = try await camera.command(PTP.Op.setDevicePropValue, [UInt32(FujiProp.name)], sending: PTPPack.string("Newer"))
+        }
+        return reply
     }
 }

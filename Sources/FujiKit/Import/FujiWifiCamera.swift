@@ -70,6 +70,8 @@ public actor FujiWifiCamera: PhotoSource {
     public private(set) var gallery: Gallery?
 
     /// - Parameters:
+    ///   - config: Connection settings for the camera gallery.
+    ///   - log: Local network diagnostics which may contain private identifiers.
     ///   - prompt: things the photographer has to do on the camera ("press OK").
     ///   - rejoin: before a reconnect, put this device back on the camera's network; true when it is.
     public init(config: Config = Config(), log: @escaping @Sendable (String) -> Void = { _ in },
@@ -117,6 +119,7 @@ public actor FujiWifiCamera: PhotoSource {
     }
 
     private var pendingPhotoSize: PhotoSize?
+    var photoSize: PhotoSize { pendingPhotoSize ?? config.photoSize }
 
     /// One read-only camera-state query when the open session has been idle for `idle` (see
     /// `FujiPTPIPTransport.keepAliveIfIdle`). No-op while a request is on the wire or no session is open.
@@ -156,6 +159,7 @@ public actor FujiWifiCamera: PhotoSource {
         generation &+= 1
         gallery = nil
         await card?.close()
+        card = nil
         await transport.close()
         log("Wi-Fi session closed")
     }

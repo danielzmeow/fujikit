@@ -299,13 +299,46 @@ struct ImportWifiTests {
         #expect(r.drops == 1)
         #expect(r.connections == 2)
         #expect(r.openSessionTids == [1, 1])
-        // The window that died was asked again from the same offset (1 MB in), not from 0.
-        let repeated = Dictionary(grouping: r.partials, by: { "\($0.handle)@\($0.offset)" }).filter { $0.value.count > 1 }
+        // A 512-byte probe at zero must be followed by the exact window that died, 1 MiB in.
+        let probes = r.partials.indices.filter { r.partials[$0].offset == 0 && r.partials[$0].length == 512 }
+        #expect(probes.count == 1)
+        let probe = try #require(probes.first)
+        try #require(probe > 0 && probe + 1 < r.partials.count)
+        #expect(r.partials[probe - 1] == r.partials[probe + 1])
+        #expect(r.partials[probe].handle == r.partials[probe + 1].handle)
+        let windows = r.partials.filter { $0 != r.partials[probe] }
+        let repeated = Dictionary(grouping: windows, by: { "\($0.handle)@\($0.offset)" }).filter { $0.value.count > 1 }
         #expect(repeated.count == 1)
         let again = try #require(repeated.values.first?.first)
         #expect(again.offset == 1 << 20)
         // After the reconnect D226 = 2 is set again before the next window.
         #expect(r.sets.filter { $0.prop == 0xD226 && $0.value == Data([2, 0]) }.count == 2)
+    }
+
+    @Test func explicitCloseStartsFreshCardWithoutReusingPartial() async throws {
+        var behavior = FakeFujiWifiCamera.Behavior()
+        behavior.dropAfterPartialBytes = 1 << 20
+        var config = WifiRun.config
+        config.reconnectPauses = []
+        let run = try await WifiRun(behavior: behavior, config: config, jpegBytes: 1_500_000, olderCount: 0, todayCount: 1)
+        defer { run.cleanup() }
+        let items = try await run.cam.list(hint: .init())
+        let photo = try #require(items.first)
+        let frame = try #require(run.fake.frames.first)
+        let target = run.root.appendingPathComponent(photo.name)
+        let partial = target.appendingPathExtension("part")
+        await #expect(throws: ImportError.self) { try await run.cam.download(photo, to: target) { _, _ in } }
+        await run.cam.close()
+        let prior = try Data(contentsOf: partial)
+        #expect(prior == frame.data.prefix(1 << 20))
+        let start = run.fake.record.partials.count
+        try await run.cam.connect()
+        _ = try await run.cam.download(photo, to: target) { _, _ in }
+        await run.cam.close()
+        let first = try #require(run.fake.record.partials.dropFirst(start).first)
+        #expect(first.offset == 0 && first.length == 1 << 20)
+        #expect(try Data(contentsOf: partial) == prior)
+        #expect(try Data(contentsOf: target) == frame.data)
     }
 
     @Test("First socket never answers the init (X100VI just woken): a fresh socket and init")
@@ -503,10 +536,15 @@ struct WifiRun {
 actor WakeGATT: GATTClient {
     let password: String?
     var apAnswers: [Data]
+    private var stale: [Data]
+    private var lastReply: ContinuousClock.Instant?
+    private(set) var retryDelays: [Duration] = []
+    private(set) var timedOut = false
     private(set) var writes: [(String, Data)] = []
     private(set) var steps: [String] = []
 
-    init(password: String?, apAnswers: [Data]) {
+    init(password: String?, apAnswers: [Data], stale: [Data] = []) {
+        self.stale = stale
         self.password = password
         self.apAnswers = apAnswers
     }
@@ -527,16 +565,28 @@ actor WakeGATT: GATTClient {
 
     func write(_ c: String, _ value: Data) async throws {
         steps.append("write \(c.prefix(8))")
+        if let lastReply { retryDelays.append(ContinuousClock.now - lastReply) }
         writes.append((c, value))
     }
 
-    func subscribe(_ c: String) async -> Bool { true }
+    func subscribe(_ c: String) async -> Bool {
+        steps.append("subscribe \(c.prefix(8))")
+        return true
+    }
 
     func nextValue(_ c: String, timeout: Duration) async -> Data? {
-        guard c == FujiBLE.apState, !apAnswers.isEmpty, !writes.isEmpty else { return nil }
+        guard c == FujiBLE.apState, !writes.isEmpty else { return nil }
+        if !stale.isEmpty { return stale.removeFirst() }
+        guard !apAnswers.isEmpty else { timedOut = true; return nil }
+        lastReply = .now
         return apAnswers.removeFirst()
     }
 
-    func drain(_ c: String) async -> [Data] { [] }
+    func drain(_ c: String) async -> [Data] {
+        steps.append("drain \(c.prefix(8))")
+        guard c == FujiBLE.apState else { return [] }
+        defer { stale.removeAll() }
+        return stale
+    }
     var isLinkUp: Bool { true }
 }

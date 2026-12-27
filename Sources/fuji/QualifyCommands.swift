@@ -17,9 +17,10 @@ enum QualifyCLI {
             body's last custom slot only (C7 on most bodies; "C7" below):
             1. backs up every slot to a NEW private file (mode 600; default backups/qualify-<model>-<fw>-<time>.json),
                flushed and read back before anything is written. It holds the serial: never share it.
+               On unverified firmware keep the adjacent private .recovery.json receipt too.
             2. writes the test look into C7 and reads the name and every property back from a fresh snapshot
             3. puts C7 back exactly from that backup
-            4. reads every slot and compares them with the backup byte for byte
+            4. reads every slot and compares them with the backup (Grain Off codes 1/6/7 are equivalent)
             5. writes an evidence record (no serial, no slot bytes; default next to the backup, *.evidence.json)
             --full adds, between 2 and 3: each film simulation, white balance, grain and chrome value written into
             C7 and read back the same way (about a minute more). The record lists which ones the camera accepted.
@@ -29,6 +30,7 @@ enum QualifyCLI {
             Passing the bar changes nothing by itself: other slot writes stay refused until the record is reviewed.
             --rehearse runs against a pretend X100VI on firmware 1.33 in this process (files in backups/rehearsal/).
         fuji qualify-usb --restart-check --record record.json --backup the-same-backup.json [\(flag)] [--out new.json]
+            For a custom test recipe, include the original --recipe file on the first restart run.
             Run it twice. First: checks this is the backed-up camera on the same firmware and that it still equals the
             backup, then writes the test look into C7 again and leaves it there. Switch the camera off and on, then run
             the same command with the record it wrote: C7 must still hold the look exactly and C1–C6 the backup; C7 is
@@ -76,7 +78,7 @@ enum QualifyCLI {
                 keepBackup: { backup, data in
                     let fw = BLESlotWriter.normalizeFirmware(backup.firmware) ?? "unknown"
                     let path = chosen ?? "\(dir)/qualify-\(fileSafe(backup.model))-\(fw)-\(stamp).json"
-                    try keepPrivate(data, path)
+                    try QualificationRecovery.save(backup, bytes: data, at: path, rehearse: rehearse)
                     return path
                 }, log: { print("  \($0)") })
         }
@@ -102,10 +104,15 @@ enum QualifyCLI {
         let record = try USBQualification.Record.decode(Data(contentsOf: URL(fileURLWithPath: recordPath)))
         let backupData = try Data(contentsOf: URL(fileURLWithPath: backupPath))
         let backup = try SlotBackup.decode(backupData)
+        try QualificationRecovery.checkRecord(record, backup: backup, bytes: backupData)
+        // The second run compares the saved probe hash and restores. It never writes the recipe.
+        guard record.tool == "fuji qualify-usb", record.result == .restartPending || record.testLook == look.slotName else {
+            throw CameraError.invalid("Use the original qualify-usb record and test recipe. Guided tests use qualify-guide --resume.")
+        }
         print("restart check (\(record.result == .restartPending ? "second run, after the power cycle" : "first run: \(record.target) gets the test look for the power cycle")) on \(record.model) \(record.firmware)")
         let outcome = try await CLI.withCamera(o) { cam in
             try await USBQualification.restartCheck(cam, record: record, backup: backup, backupData: backupData, look: look,
-                                                    qualifyUnverifiedFirmware: qualify, log: { print("  \($0)") })
+                                                    qualifyUnverifiedFirmware: qualify, stopOnDrift: true, log: { print("  \($0)") })
         }
         let out = o.values["--out"] ?? "\(o.backupsDir)/qualify-\(fileSafe(record.model))-\(record.firmware)-\(SlotBackup.fileStamp())-\(outcome.record.result.rawValue).evidence.json"
         try keepPrivate(try outcome.record.jsonData(), out)
@@ -128,9 +135,16 @@ enum QualifyCLI {
         print("result: \(r.result.rawValue) (\(r.model) \(r.firmware))")
         print("record: \(recordPath) (outcomes only; no serial or slot bytes)")
         print("backup: \(backupPath) (private: holds the serial)")
+        guard r.supervised else {
+            print("Rehearsal only. Do not submit this record or use it with a real camera.")
+            return
+        }
         switch r.result {
         case .passedCurrentSession, .restartPending:
             if r.result == .restartPending { print("NOW: switch the camera off and on. \(r.target) holds the test look until the next run puts it back.") }
+            if r.result == .passedCurrentSession, r.testLook != USBQualification.testLook.slotName {
+                print("Include the original --recipe file in the next command.")
+            }
             print("next: fuji qualify-usb --restart-check --record \(recordPath) --backup \(backupPath)\(r.verifiedBeforeRun ? "" : " \(flag)")")
         case .qualified:
             print("next: \(r.next)")
@@ -143,12 +157,9 @@ enum QualifyCLI {
         }
     }
 
-    /// A new file only, mode 600, flushed and read back (BLETrialCLI.durable); its folder mode 700.
+    /// Use the same exclusive, no-symlink, flushed and read-back file barrier as normal slot backups.
     nonisolated static func keepPrivate(_ data: Data, _ path: String) throws {
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try BLETrialCLI.durable(data, url)
+        try savePrivateDurable(data, to: path)
     }
 
     nonisolated static func fileSafe(_ s: String) -> String { String(s.filter { $0.isLetter || $0.isNumber || $0 == "-" }) }

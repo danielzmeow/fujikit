@@ -72,6 +72,7 @@ actor FakePTPCamera: PTPTransport {
     var model = "X100VI"
     /// GetDeviceInfo's version: a newer-firmware body by default; tests set "1.10" for the verified path.
     var firmware = "1.33"
+    var serialNumber = "12345678"
     var advertised: [UInt16] = [FujiProp.usbMode] + Array(0xD18C...0xD1A5).map { UInt16($0) }
     var slots: [Int: [UInt16: Data]] = [:]
     var global: [UInt16: Data] = [FujiProp.usbMode: PTPPack.u16(6)]
@@ -82,6 +83,8 @@ actor FakePTPCamera: PTPTransport {
 
     /// Simulate low ISO: refuse DR above this (test-writer.ts `rejectDrAbove`).
     var rejectDRAbove = 0
+    /// Some bodies mask D190 with 0xFFFF whenever D191 is enabled.
+    var maskDRUnderPriority = false
     /// Answer 0x201C for these props.
     var rejectProps: Set<UInt16> = []
     /// Answer 0x201C for these exact values of a prop (a body without one film simulation).
@@ -153,7 +156,7 @@ actor FakePTPCamera: PTPTransport {
             info.manufacturer = "FUJIFILM"
             info.model = model
             info.deviceVersion = firmware
-            info.serialNumber = "12345678"
+            info.serialNumber = serialNumber
             info.operations = [0x1001, 0x1002, 0x1003, 0x1008, 0x1009, 0x100C, 0x100D, 0x1014, 0x1015, 0x1016]
             info.properties = advertised
             return PTPResult(code: PTP.Response.ok, data: info.encoded())
@@ -162,6 +165,10 @@ actor FakePTPCamera: PTPTransport {
             if rejectReadProps.contains(id) { return PTPResult(code: PTP.Response.devicePropNotSupported) }
             if id == FujiProp.name { eventLog?.append("readname \(selected)") }
             if let v = readBackOverride[id], value(id) != nil { return PTPResult(code: PTP.Response.ok, data: v) }
+            if maskDRUnderPriority, id == FujiProp.dynamicRange,
+               let priority = value(FujiProp.dRangePriority), priority != PTPPack.u16(0) {
+                return PTPResult(code: PTP.Response.ok, data: PTPPack.u16(0xffff))
+            }
             if let v = value(id) { return PTPResult(code: PTP.Response.ok, data: v) }
             return PTPResult(code: PTP.Response.devicePropNotSupported)
         case PTP.Op.setDevicePropValue:

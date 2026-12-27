@@ -54,6 +54,29 @@ public struct SlotSnapshot: Codable, Equatable, Hashable, Sendable {
         return required.allSatisfy { ids.contains($0.propID) }
     }
 
+    /// Only properties the restore encoder transforms can lose information.
+    /// Hidden tint, Kelvin and monochrome color use the saved bytes directly,
+    /// as does priority after its temporary Off. Other fields stay in place.
+    package func requireLosslessRestore(for model: String) throws {
+        guard isComplete(for: model) else {
+            throw CameraError.invalid("C\(slot) could not be fully backed up. Nothing was written.")
+        }
+        let raw = rawProps
+        let saved = Dictionary(uniqueKeysWithValues: raw.map { ($0.id, $0.bytes) })
+        let drPriorityOn = saved[FujiProp.dRangePriority].map { $0 != PTPPack.u16(0) } ?? false
+        for write in SlotEncoder.writes(for: PresetValues(props: raw), base: raw, model: model) {
+            let id = write.propID
+            if id == FujiProp.dRangePriority { continue }
+            // When D-Range Priority is on (D191 != 0), real cameras report D190=0xFFFF as a placeholder;
+            // restore re-enables D191 afterward, so D190=0xFFFF is not DR Auto loss.
+            if id == FujiProp.dynamicRange, drPriorityOn, saved[id] == PTPPack.u16(0xffff) { continue }
+            guard let bytes = saved[id], !FujiCamera.samePropValue(id, bytes, write.bytes) else { continue }
+            let setting = id == FujiProp.dynamicRange && bytes == PTPPack.u16(0xffff)
+                ? "dynamic range (DR Auto)" : "\(FujiProp.label(id)) (\(hex16(id))=\(bytes.hexString))"
+            throw CameraError.invalid("C\(slot) contains \(setting) which cannot be losslessly restored. Nothing was written.")
+        }
+    }
+
     /// What the slot holds, decoded (FilmKit `translatePresetToUI`).
     public var values: PresetValues { PresetValues(props: rawProps) }
 
@@ -91,9 +114,15 @@ public struct SlotBackup: Codable, Equatable, Sendable {
         }
     }
 
+    /// A backup without a usable identity cannot serve as an undo, even if two blank fields match.
+    package var hasCameraIdentity: Bool {
+        guard let serial, let firmware else { return false }
+        return BackupIdentity(model: model, serial: serial).hasCameraIdentity &&
+            !firmware.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public func requireSameCamera(as fresh: SlotBackup) throws {
-        guard let serial, !serial.isEmpty, let firmware, !firmware.isEmpty,
-              serial == fresh.serial, model == fresh.model, firmware == fresh.firmware else {
+        guard hasCameraIdentity, serial == fresh.serial, model == fresh.model, firmware == fresh.firmware else {
             throw CameraError.invalid("This backup needs the same camera and firmware, with a verified serial number. Nothing was written.")
         }
     }

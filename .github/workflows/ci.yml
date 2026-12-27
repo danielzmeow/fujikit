@@ -4,82 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  web:
-    name: Check public examples and recipe exchange
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - run: node --test Tests/RecipeSite/*.test.cjs conformance/recipe-v1/check.test.mjs conformance/examples/filmkit-studio.test.mjs
-      - run: node conformance/recipe-v1/check.mjs --reference
-      - run: node conformance/clients/check.mjs
-      - name: Run the portable recipe archive adapters
-        run: |
-          node --test conformance/recipe-archive-v2/check.test.mjs
-          node conformance/recipe-archive-v2/example.mts
-          node conformance/recipe-archive-v2/check.mjs --reference
-          (cd benchmarks && node ../conformance/recipe-archive-v2/check.mjs -- python3 -B -m fujibench.archive)
-          cd conformance/recipe-archive-v2/rust
-          cargo test --locked
-          cargo build --locked
-          node ../check.mjs -- target/debug/fujikit-recipe
-      - name: Test portable firmware lookup and evidence checks
-        run: python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'
-
-  browser:
-    name: WebUSB client, virtual camera and offline kit
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: browser
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: node scripts/check-lab.mjs
-      - run: npm run kit
-      - name: Verify offline kit in a separate folder
-        run: |
-          unzip -q dist/FujiKit-Web.zip -d "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/FujiKit-Web"
-          sha256sum -c SHA256SUMS
-          node starter.mjs
-          npm install --offline --ignore-scripts --no-fund --no-audit ./*.tgz
-          node --input-type=module -e "import '@maam00/fujikit-web'; import '@maam00/fujikit-web/simulator'"
-
-  android:
-    name: Android USB reader and simulated camera
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Compile the library, run the simulators and assemble the sample
-        run: |
-          python3 -B examples/AndroidStarter/check.py \
-            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
-            --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
-            --out "$RUNNER_TEMP/fuji-android" --sample-apk
-
   swift:
     name: Swift SDK and standalone CLI
     runs-on: macos-latest
@@ -115,7 +46,7 @@ jobs:
           swift test --package-path PreviewKit
 
       - name: Check the public Swift API against the released SDK
-        run: swift package diagnose-api-breaking-changes v0.8.2 --products FujiKit
+        run: swift package diagnose-api-breaking-changes v0.9.0 --products FujiKit
 
       - name: Build CLI with embedded Info.plist
         run: make build
@@ -134,12 +65,91 @@ jobs:
           python3 scripts/verify-recipe-archive.py .build/debug/fuji
           node conformance/recipe-archive-v2/check.mjs -- .build/debug/fuji recipe-archive adapter
 
-      - name: Verify browser recipe conversions through the Swift CLI
-        working-directory: browser
-        run: |
-          npm ci --ignore-scripts
-          npm run build
-          FUJIKIT_TEST_CLI=../.build/debug/fuji node --test test/backup.test.mjs
-
       - name: Build FujiKit library for iOS
         run: xcodebuild -scheme FujiKit -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO
+
+  conformance:
+    name: Site, recipe exchange and conformance vectors
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test Tests/RecipeSite/*.test.cjs conformance/recipe-v1/check.test.mjs conformance/examples/filmkit-studio.test.mjs
+      - run: node conformance/recipe-v1/check.mjs --reference
+      - run: node conformance/clients/check.mjs
+      - name: Run portable JavaScript and Python recipe archive checks
+        run: |
+          node --test conformance/recipe-archive-v2/check.test.mjs
+          node conformance/recipe-archive-v2/example.mts
+          node conformance/recipe-archive-v2/check.mjs --reference
+          (cd benchmarks && node ../conformance/recipe-archive-v2/check.mjs -- python3 -B -m fujibench.archive)
+      - name: Test portable firmware lookup and evidence checks
+        run: python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'
+
+  experimental-browser:
+    name: Experimental WebUSB SDK and virtual lab (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: browser
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: node scripts/check-lab.mjs
+      - run: npm run kit
+      - name: Verify offline kit in a separate folder
+        run: |
+          unzip -q dist/FujiKit-Web.zip -d "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/FujiKit-Web"
+          sha256sum -c SHA256SUMS
+          node starter.mjs
+          npm install --offline --ignore-scripts --no-fund --no-audit ./*.tgz
+          node --input-type=module -e "import '@maam00/fujikit-web'; import '@maam00/fujikit-web/simulator'"
+
+  experimental-rust:
+    name: Experimental Rust recipe archive adapter (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Build and test the Rust recipe archive adapter
+        run: |
+          cd conformance/recipe-archive-v2/rust
+          cargo test --locked
+          cargo build --locked
+          node ../check.mjs -- target/debug/fujikit-recipe
+
+  experimental-android:
+    name: Experimental Android USB reader (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile the library, run the simulators and assemble the sample
+        run: |
+          python3 -B examples/AndroidStarter/check.py \
+            --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" \
+            --build-tools "$ANDROID_HOME/build-tools/35.0.0" \
+            --out "$RUNNER_TEMP/fuji-android" --sample-apk

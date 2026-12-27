@@ -76,3 +76,49 @@ struct ImportResizedTests {
         await cam.close()
     }
 }
+
+extension ImportResizedTests {
+    @Test("Standalone original requests preserve the session preference after success or failure")
+    func originalSessionPreference() async throws {
+        let fake = FakeFujiWifiCamera(frames: Self.frames())
+        let port = try await fake.start()
+        defer { fake.stop() }
+        let root = try TempDir.make("original-preference")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cam = Self.camera(port: port, size: .original)
+        let items = try await cam.list(hint: ListHint(since: day))
+        let item = try #require(items.first { $0.kind == .jpeg })
+        try await OriginalJPEG.download(item, from: cam, to: root.appendingPathComponent("original.JPG"))
+        #expect(await cam.photoSize == .original)
+        var invalid = item
+        invalid.id = "invalid"
+        await #expect(throws: ImportError.self) {
+            try await OriginalJPEG.download(invalid, from: cam, to: root.appendingPathComponent("failed.JPG"))
+        }
+        #expect(await cam.photoSize == .original)
+        await cam.close()
+    }
+
+    @Test("Require the original on a browsing session and restore the previous preference")
+    func requireOriginalFromGallery() async throws {
+        let fake = FakeFujiWifiCamera(frames: Self.frames())
+        let port = try await fake.start()
+        defer { fake.stop() }
+        let root = try TempDir.make("original-session")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = ImportLibrary(root: root)
+        let cam = Self.camera(port: port, size: .resized)
+        var options = ImportOptions(since: day, thumbnails: false, includeRAW: false, limit: 1)
+        let small = try await PhotoImporter.run(source: cam, library: library, options: options)
+        options.requireOriginal = true
+        let full = try await PhotoImporter.run(source: cam, library: library, options: options)
+        #expect(await cam.photoSize == .resized)
+        await cam.close()
+        let saved = try #require(full.saved.first)
+        let frame = try #require(fake.frames.first { $0.name == saved.originalName })
+        #expect(small.saved.first?.originalName == saved.originalName)
+        #expect(try Data(contentsOf: library.folder(for: day).appendingPathComponent(saved.file)) == frame.data)
+        let sizes = fake.record.sets.filter { $0.prop == 0xD226 }.compactMap { $0.value.first }
+        #expect(sizes.suffix(3) == [1, 2, 0])
+    }
+}

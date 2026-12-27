@@ -103,10 +103,7 @@ enum QualificationGuide {
         let path = session.backup.path
         var first = try await USBQualification.run(cam, full: true, qualifyUnverifiedFirmware: true,
                                                    host: QualifyCLI.host(rehearse), keepBackup: { backup, data in
-            guard backup.slots.allSatisfy({ $0.isComplete(for: backup.model) }) else {
-                throw CameraError.invalid("Cannot save a restorable backup. No slots changed.")
-            }
-            try QualifyCLI.keepPrivate(data, path)
+            try QualificationRecovery.save(backup, bytes: data, at: path, rehearse: rehearse)
             return path
         }, log: { print($0) }).record
         first.tool = "fuji qualify-guide"
@@ -137,10 +134,9 @@ enum QualificationGuide {
         }
         let bytes = try Data(contentsOf: session.backup)
         let backup = try SlotBackup.decode(bytes)
-        guard backup.slots.allSatisfy({ $0.isComplete(for: backup.model) }) else {
-            throw CameraError.invalid("Incomplete backup. No slots changed.")
-        }
+        try USBQualification.requireRestorableBank(backup, target: pending.targetSlot)
         if !rehearse {
+            try QualificationRecovery.checkRecord(pending, backup: backup, bytes: bytes)
             print("""
                 3/3 · Switch the \(pending.model) off and on, then reconnect in USB RAW CONV./BACKUP RESTORE.
                 Do not edit any slots. The test look in \(pending.target) will be replaced with your original.

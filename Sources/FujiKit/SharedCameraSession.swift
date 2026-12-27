@@ -30,6 +30,8 @@ public actor SharedCameraSession {
     private var identity: [String]?
     private var active: UUID?
     private var failure: (any Error)?
+    private var failedOperation: UInt16?
+    private var returningAfterLostDelete = false
     private var inFlight = false
     private var drain: CheckedContinuation<Void, Never>?
     private var waiters: [(UUID, CheckedContinuation<Void, any Error>)] = []
@@ -86,7 +88,18 @@ public actor SharedCameraSession {
             // during that probe must still stop this workflow before the callback.
             try validate(client.token)
             try Task.checkCancellation()
-            return try await body(converter, info)
+            let result = try await body(converter, info)
+            // Preserve a saved image when cleanup went unconfirmed, but reject any
+            // queued work that could misattribute a late result to a different RAF.
+            if await converter.hadUncertainOutcome {
+                stopAccepting()
+                // Only the converter's post-persistence DeleteObject can lose
+                // its reply without invalidating a successfully returned image.
+                if failedOperation == FujiRawConverter.Op.deleteObject {
+                    returningAfterLostDelete = true
+                }
+            }
+            return result
         }
     }
 
@@ -142,7 +155,7 @@ public actor SharedCameraSession {
                 }
                 try Task.checkCancellation()
                 let result = try await operation(Client(owner: self, token: token))
-                if let failure { throw failure }
+                if let failure, !returningAfterLostDelete { throw failure }
                 guard !inFlight else { throw SharedCameraSessionError.concurrentCommand }
                 // A successful operation may already have committed a write. Preserve its result.
                 if Task.isCancelled { stopAccepting() }
@@ -248,7 +261,10 @@ public actor SharedCameraSession {
         } catch {
             // SDK methods may wrap a disconnection or ignore a failed optional probe.
             // Never admit more work or silently reconnect to a different body.
-            failure = error
+            if failure == nil {
+                failure = error
+                failedOperation = operation
+            }
             stopAccepting()
             throw error
         }

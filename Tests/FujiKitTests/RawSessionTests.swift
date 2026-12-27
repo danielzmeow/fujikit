@@ -1,9 +1,10 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import FujiKit
 
 /// Overrides one operation without changing the normal state machine for any others.
-private actor RawFault: PTPTransport {
+private actor RawFault: SimulatedRAWTransport {
     private let camera = FakeRawConvCamera()
     private let target: UInt16
     private let property: UInt32?
@@ -39,7 +40,8 @@ struct RawSessionTests {
         var bytes = FakeRawConvCamera.tinyRAF(model: "GFX100S")
         #expect(!RAFHeader.hasPayload(bytes))
         bytes[bytes.count - 2] = 1
-        #expect(RAFHeader.hasPayload(bytes))
+        #expect(!RAFHeader.hasPayload(bytes))
+        #expect(RAFHeader.hasPayload(testRAFSections()))
     }
 
     @Test("An absent, short, oversized, unconfirmed or wrong USB mode stops before 900C")
@@ -128,5 +130,71 @@ struct RawSessionTests {
         await converter.disconnect()
         await #expect(throws: CameraError.self) { try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF()) }
         #expect(await !fake.ops.contains(Op.sendObjectInfo))
+    }
+
+    @Test("Mode changes after persistence leave the local result and never send DeleteObject")
+    func modeChangeAfterSave() async throws {
+        let six = PTPResult(code: PTP.Response.ok, data: PTPPack.u16(6))
+        let other = PTPResult(code: PTP.Response.ok, data: PTPPack.u16(5))
+        let transport = RawFault(PTP.Op.getDevicePropValue, FujiProp.usbMode, replies: [six, six, six, other])
+        let converter = FujiRawConverter(transport: transport, timing: .init(pollInterval: .zero))
+        _ = try await converter.connect()
+        let load = try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF())
+        let received = Mutex<Data?>(nil)
+        await #expect(throws: CameraError.self) {
+            try await converter.render(profile: load.profile, beforeCleanup: { bytes in
+                received.withLock { $0 = bytes }
+            })
+        }
+        #expect(received.withLock { $0 } == FakeRawConvCamera.Config().renderBytes)
+        #expect(await !transport.sent.contains(Op.deleteObject))
+        #expect(await converter.hadUncertainOutcome)
+        await converter.disconnect()
+        _ = try await converter.connect()
+        #expect(await converter.baseProfile == nil)
+        await converter.disconnect()
+    }
+}
+
+@Suite("Each RAW render belongs to the selected input")
+struct RawSelectionTests {
+    @Test("Selecting a missing, incomplete or wrong-model RAF cannot leave the last shot active")
+    func failedSelection() async throws {
+        let fake = FakeRawConvCamera()
+        let converter = FujiRawConverter(transport: fake)
+        _ = try await converter.connect()
+        for invalid in [Data(), FakeRawConvCamera.tinyRAF(model: "X-T4"), nil] as [Data?] {
+            _ = try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF())
+            if let invalid {
+                await #expect(throws: RawConvError.self) { try await converter.loadRaf(data: invalid) }
+            } else {
+                let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                await #expect(throws: (any Error).self) { try await converter.loadRaf(url: missing) }
+            }
+            await #expect(throws: RawConvError.noRafLoaded) { try await converter.getProfile() }
+            await #expect(throws: RawConvError.noRafLoaded) { try await converter.render(.unchanged) }
+        }
+        #expect(await fake.renderedProfiles.isEmpty)
+        await converter.disconnect()
+    }
+
+    @Test("A same-length profile from a different processor or layout cannot reach D185")
+    func foreignProfile() async throws {
+        let fake = FakeRawConvCamera()
+        let converter = FujiRawConverter(transport: fake)
+        _ = try await converter.connect()
+        let upload = try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF())
+        for index in [0, 3, 508, 509] {
+            var bytes = upload.profile.bytes
+            bytes[index] ^= 1
+            let other = try D185Profile(bytes)
+            await #expect(throws: RawConvError.self) { try await converter.render(profile: other) }
+        }
+        #expect(await !fake.ops.contains(PTP.Op.setDevicePropValue))
+        var valid = upload.profile
+        valid[8] = 11
+        _ = try await converter.render(profile: valid)
+        #expect(await fake.renderedProfiles == [valid.bytes])
+        await converter.disconnect()
     }
 }

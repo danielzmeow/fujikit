@@ -215,7 +215,7 @@ public struct DevelopBatch: Sendable {
                     log: @escaping @Sendable (String) -> Void = { _ in },
                     events: @escaping @Sendable (Event) -> Void = { _ in }) async throws -> Summary {
         try Task.checkCancellation()
-        guard options.rehearsal == (transport is FakeRawConvCamera), options.rehearsal != allowCamera else {
+        guard options.rehearsal == !transport.requiresRAFPayload, options.rehearsal != allowCamera else {
             throw CameraError.invalid("Use a simulated camera for rehearsal or explicitly allow a real camera.")
         }
         guard sources.contains(where: { $0.problem == nil }) else { throw RawConvError.notRAF("No usable RAFs.") }
@@ -301,7 +301,7 @@ public struct DevelopBatch: Sendable {
             }.result
             switch load {
             case .success: events(.uploaded(source, ms: FujiRawConverter.ms(since: t)))
-            case .failure(let e as RawConvError) where !e.isWedge:
+            case .failure(let e as RawConvError) where Self.inputRejected(e):
                 for job in pending { todoLeft -= 1; report(job, .failed(e.description)) }
                 renderedTime = FujiRawConverter.ms(renderClock!, until: .now)
                 continue sources
@@ -324,19 +324,20 @@ public struct DevelopBatch: Sendable {
                     todoLeft -= 1
                     renderedTime = FujiRawConverter.ms(renderClock!, until: .now)
                     report(job, .rendered(bytes: result.data.count, width: size?.width, height: size?.height), ms: result.totalMs)
-                    if result.steps.contains(where: { $0.name == "delete unconfirmed" }) {
+                    if result.cleanupUnconfirmed {
                         summary.stopped = .halted("JPEG saved. Camera cleanup was not confirmed. Inspect the camera before continuing.")
                         break sources
                     }
                 // Only a definite pre-trigger profile refusal is safe to continue past.
                 // After D183 a late JPEG could otherwise be mistaken for the next job.
-                case .failure(let e as RawConvError) where Self.rejectedProfile(e):
+                case .failure(let e):
+                    guard await converter.safelyRejectedProfile(e) else {
+                        summary.stopped = .halted(Self.describe(e))
+                        break sources
+                    }
                     todoLeft -= 1
                     renderedTime = FujiRawConverter.ms(renderClock!, until: .now)
-                    report(job, .failed(e.description))
-                case .failure(let e):
-                    summary.stopped = .halted(Self.describe(e))
-                    break sources
+                    report(job, .failed(Self.describe(e)))
                 }
             }
         }
@@ -345,9 +346,11 @@ public struct DevelopBatch: Sendable {
         return summary
     }
 
-    private static func rejectedProfile(_ error: RawConvError) -> Bool {
-        if case .refused("the RAW-conversion profile (D185)", _, _) = error { return true }
-        return false
+    private static func inputRejected(_ error: RawConvError) -> Bool {
+        switch error {
+        case .notRAF, .wrongModel: true
+        default: false
+        }
     }
 
     static func describe(_ e: any Error) -> String {

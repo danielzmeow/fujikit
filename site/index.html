@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
   <script src="toolkit.js" defer></script>
-  <title>FujiKit · Open-source Fujifilm camera tools</title>
-  <meta name="description" content="Swift SDK, browser toolkit, CLI and protocol documentation for Fujifilm cameras. Find tested firmware, exchange recipes and run a simulated camera.">
+  <title>FujiKit · Swift 6 SDK, macOS CLI &amp; Fujifilm protocol reference</title>
+  <meta name="description" content="Zero-dependency Swift 6 SDK, macOS CLI and hardware-verified wire protocol documentation for Fujifilm cameras. Find tested firmware and conformance vectors.">
   <link rel="stylesheet" href="paper.css">
 </head>
 <body>
@@ -17,19 +17,19 @@
   <a class="wordmark" href="./" aria-label="FujiKit home">
     <svg aria-hidden="true" viewBox="0 0 56 40" width="49" height="35" fill="currentColor"><path d="M0 38 14 2h10L10 38zm15 0L29 2h10L25 38zm15 0L44 2h10L40 38z"/></svg>FujiKit
   </a>
-  <nav aria-label="Main"><a href="#cameras">Cameras</a><a href="#sdk">Developers</a><a href="#projects">Projects</a><a href="recipes/">Recipes</a><a href="https://github.com/maam00/fujikit">GitHub ↗</a></nav>
+  <nav aria-label="Main"><a href="#cameras">Cameras</a><a href="#sdk">SDK &amp; CLI</a><a href="#projects">Projects</a><a href="#experimental">Experimental</a><a href="https://github.com/maam00/fujikit">GitHub ↗</a></nav>
 </header>
 <main id="main">
   <section class="hero toolkit" aria-labelledby="intro">
     <div class="opening">
-      <p class="kicker">Open-source SDK &amp; CLI</p>
+      <p class="kicker">Swift 6 SDK · macOS CLI · Wire Spec</p>
       <h1 id="intro">Build for<br><em>Fujifilm.</em></h1>
-      <p class="deck">Back up film recipes, transfer photographs and develop RAW files on the camera’s own processor.</p>
+      <p class="deck">Zero-dependency Swift 6 SDK, macOS CLI and hardware-verified protocol reference for Fujifilm cameras.</p>
       <div class="actions">
-        <a class="download" href="https://maam00.github.io/fujikit/lab/">Open browser lab <span aria-hidden="true">→</span></a>
-        <a class="secondary" href="https://github.com/maam00/fujikit/tree/main/examples/SDKStarter">Swift starter <span aria-hidden="true">↗</span></a>
+        <a class="download" href="https://github.com/maam00/fujikit">Swift SDK &amp; CLI <span aria-hidden="true">↗</span></a>
+        <a class="secondary" href="https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md">Protocol spec <span aria-hidden="true">↗</span></a>
       </div>
-      <p class="small">Try a simulated X100VI in your browser.<br>Swift 6 · iOS 18+ · macOS 15+ · MIT license</p>
+      <p class="small">Swift 6 · macOS 15+ · iOS 18+ · MIT license<br>macOS CLI: <code>brew install maam00/tap/fuji</code></p>
     </div>
     <figure class="plate">
       <img src="rangefinder.svg" width="860" height="572" alt="Technical drawing of a fixed-lens rangefinder camera" fetchpriority="high">
@@ -54,12 +54,12 @@
   </aside>
   <section id="cameras" class="chapter">
     <div><p class="kicker">Camera support</p><h2>Find your <br>firmware.</h2>
-      <p class="explain">These USB tests verify that the native client can write a custom slot, read it back, restore the backup and check what persists after a restart.</p>
+      <p class="explain">These USB tests verify that the native macOS client can write a custom slot, read it back, restore the backup and check what persists after a restart.</p>
     </div>
     <div class="matrix">
       <p class="small">Select your firmware version to open its test record.</p>
-      <table aria-label="Native USB slot write test records">
-        <thead><tr><th>Camera</th><th>Verified firmware</th></tr></thead>
+      <table aria-label="Native macOS USB slot write test records">
+        <thead><tr><th>Camera</th><th>Verified firmware (macOS USB)</th></tr></thead>
         <tbody>
           <tr><th scope="row">X100VI</th><td><a href="https://github.com/maam00/fujikit/blob/main/records/verified/X100VI-1.10.json">1.10</a> <a href="https://github.com/maam00/fujikit/blob/main/records/verified/X100VI-1.31.json">1.31</a> <a href="https://github.com/maam00/fujikit/blob/main/records/verified/X100VI-1.32.json">1.32</a></td></tr>
           <tr><th scope="row">X100V</th><td><a href="https://github.com/maam00/fujikit/blob/main/records/verified/X100V-3.01.json">3.01</a></td></tr>
@@ -69,8 +69,27 @@
           <tr><th scope="row">X-T50</th><td><a href="https://github.com/maam00/fujikit/blob/main/records/verified/X-T50-1.32.json">1.32</a></td></tr>
         </tbody>
       </table>
-      <p class="small">Only the versions listed here have passed the native USB slot tests. Browser support, RAW conversion, Bluetooth, Wi-Fi and imports have separate requirements.</p>
+      <p class="small">Only the versions listed here have passed the native macOS USB slot tests. iOS hardware, RAW conversion, Bluetooth, Wi-Fi, imports and browser or Android prototypes have separate status and requirements.</p>
       <p class="more"><a href="https://github.com/maam00/fujikit/blob/main/docs/COMPATIBILITY.md">Compatibility guide ↗</a> · <a href="https://github.com/maam00/fujikit/blob/main/records/usb-slots-v1.json">Firmware JSON ↗</a> · <a href="https://github.com/maam00/fujikit/blob/main/docs/QUALIFICATION-GUIDE.md">Add a test ↗</a></p>
+    </div>
+  </section>
+  <section class="chapter" id="sdk">
+    <div><p class="kicker">For developers</p><h2>SDK, CLI &amp; <br>wire spec.</h2></div>
+    <div class="rows">
+      <a class="row" href="https://github.com/maam00/fujikit/tree/main/examples/SDKStarter">Start with the Swift 6 SDK <span>↗</span></a>
+      <p>Run the zero-dependency Swift starter against a simulated X100VI. It backs up C7, loads a recipe and verifies all seven slots after undo. No camera required. macOS USB records do not automatically verify iOS hardware. Already have an app? <a href="https://github.com/maam00/fujikit/blob/main/docs/UPGRADING.md">Check the upgrade guide.</a></p>
+      <pre><code>swift run --package-path examples/SDKStarter FujiKitStarter</code></pre>
+      <a class="row" href="https://github.com/maam00/fujikit#quickstart-macos-cli">Install the macOS CLI <span>↗</span></a>
+      <p>On an Apple silicon Mac, install <code>fuji</code> for USB qualification, backups, slot loads, photo imports, in-camera RAW conversion and stdio MCP. The rehearsal uses a simulated camera.</p>
+      <pre><code>brew install maam00/tap/fuji
+fuji qualify-guide --rehearse</code></pre>
+      <a class="row" href="https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md">Read the wire protocol &amp; conformance vectors <span>↗</span></a>
+      <p>Implement USB PTP, Bluetooth LE, <code>FUJIFILMX-BACKUP</code> and Wi-Fi PTP/IP in another language. Compare clients against <a href="https://github.com/maam00/fujikit/tree/main/conformance">portable conformance traces</a> and the <a href="https://github.com/maam00/fujikit/blob/main/conformance/safety-contract.v1.json">executable safety contract</a>.</p>
+      <a class="row" href="https://github.com/maam00/fujikit/blob/main/docs/BATCH-RAW.md">Rehearse a batch of RAW files <span>↗</span></a>
+      <p>Develop two synthetic looks, then run the same command again to verify and skip finished files. For your own RAFs, the default is an offline plan. USB rendering requires an explicit choice.</p>
+      <pre><code>fuji develop --rehearse --out ./sample-batch --json</code></pre>
+      <a class="row" href="https://github.com/maam00/fujikit/blob/main/docs/TETHER.md">Test a tethering client <span>↗</span></a>
+      <p>Simulate a shutter reply that never arrives or an interrupted transfer. A separate USB inspection reports what a camera advertises. Physical shutter release is disabled.</p>
     </div>
   </section>
   <section class="chapter" id="projects">
@@ -86,41 +105,23 @@
       <p>See how a FilmKit Studio fork handles USB in a browser, OpenFugaku reads recipe files in Rust and Darkgrade connects wirelessly in TypeScript. Each entry links to the implementation.</p>
     </div>
   </section>
-  <section class="chapter" id="sdk">
-    <div><p class="kicker">For developers</p><h2>Try a camera <br>in code.</h2></div>
-    <div class="rows">
-      <a class="row" href="https://github.com/maam00/fujikit/tree/main/examples/SDKStarter">Start with a simulated X100VI <span>↗</span></a>
-      <p>Run the dependency-free Swift example from a checkout. It backs up C7, tries a recipe and verifies all seven slots after undo. No camera required. Already have an app? <a href="https://github.com/maam00/fujikit/blob/main/docs/UPGRADING.md">Check the upgrade guide.</a></p>
-      <pre><code>swift run --package-path examples/SDKStarter FujiKitStarter</code></pre>
-      <a class="row" href="https://github.com/maam00/fujikit/tree/main/browser">Use a virtual camera in TypeScript <span>↗</span></a>
-      <p>Inject a virtual WebUSB device into your own app. Simulate a dropped connection or a write that never takes effect. Try the <a href="https://maam00.github.io/fujikit/lab/">browser lab</a> with a backup or a simulated RAW batch. We still need to test the browser client on a physical camera.</p>
-      <a class="row" href="https://github.com/maam00/fujikit#quickstart-macos-cli">Install the macOS CLI <span>↗</span></a>
-      <p>On an Apple silicon Mac, install the CLI and rehearse qualification locally. The rehearsal uses a simulated camera.</p>
-      <pre><code>brew install maam00/tap/fuji
-fuji qualify-guide --rehearse</code></pre>
-      <a class="row" href="https://github.com/maam00/fujikit/blob/main/docs/BATCH-RAW.md">Rehearse a batch of RAW files <span>↗</span></a>
-      <p>Use two synthetic looks, then run the same command again to verify and skip finished files. For your own RAFs, the default is an offline plan. USB rendering requires an explicit choice.</p>
-      <pre><code>fuji develop --rehearse --out ./sample-batch --json</code></pre>
-      <a class="row" href="https://github.com/maam00/fujikit/blob/main/docs/TETHER.md">Test a tethering client <span>↗</span></a>
-      <p>Simulate a shutter reply that never arrives or an interrupted transfer. A separate USB inspection reports what a camera advertises. Physical shutter release is disabled.</p>
-      <a class="row" href="https://github.com/maam00/fujikit/blob/main/docs/FUJIFILM-PROTOCOL.md">Read the wire protocol <span>↗</span></a>
-      <p>Implement USB PTP, Bluetooth and Wi-Fi support in another language. Compare your client’s USB commands with <a href="https://github.com/maam00/fujikit/tree/main/conformance">twelve simulated scenarios</a>.</p>
-    </div>
-  </section>
-  <section class="chapter">
-    <div><p class="kicker">Photography</p><h2>Share a look.</h2>
-      <figure class="sample">
-        <a href="darkroom.html"><img fetchpriority="low" src="demo/photographs/iss023e057948.jpg" width="1280" height="876" alt="Sunlight illuminates the Earth’s atmosphere in a photograph from Darkroom’s sample shoot"></a>
-        <figcaption>Layers at the horizon · <a href="demo/photographs/CREDITS.txt">NASA</a></figcaption>
-      </figure>
+  <section class="chapter" id="experimental">
+    <div><p class="kicker">Experimental &amp; browser tools</p><h2>Optional tools <br>&amp; previews.</h2>
+      <p class="explain">Browser utilities, offline look previews and research prototypes outside the core Swift SDK and CLI. WebUSB and Android paths are simulator-verified only and have no FujiKit hardware verification.</p>
     </div>
     <div class="rows">
-      <a class="row" href="recipes/">Build or check a recipe <span>↗</span></a>
-      <p>Edit a preset in the browser and download a Recipe Exchange file. Use the <a href="https://github.com/maam00/fujikit/tree/main/conformance/recipe-v1">schema and test runner</a> to support the same files in your own app.</p>
+      <a class="row" href="https://maam00.github.io/fujikit/lab/">Browser lab &amp; virtual X100VI <span>↗</span></a>
+      <p>Inspect a backup or test WebUSB fault scenarios in a browser with a virtual camera. Source lives in <a href="https://github.com/maam00/fujikit/tree/main/browser"><code>browser/</code></a> (not published to npm). Physical camera WebUSB testing is still pending.</p>
+      <a class="row" href="recipes/">Recipe Exchange editor <span>↗</span></a>
+      <p>Edit a preset in the browser and download a Recipe Exchange file. Use the <a href="https://github.com/maam00/fujikit/tree/main/conformance/recipe-v1">v1 schema and test runner</a> or <a href="https://github.com/maam00/fujikit/tree/main/conformance/recipe-archive-v2">v2 archive adapters</a> in your own app.</p>
       <a class="row" href="looks/">Compare 20 offline X100VI looks <span>↗</span></a>
-      <p>Drag across a real photo to compare the camera JPEG with approximate previews. Use the optional <a href="https://github.com/maam00/fujikit/tree/main/PreviewKit">Swift library</a> or <a href="https://github.com/maam00/fujikit/tree/main/benchmarks">render your own RAF locally</a>.</p>
-      <a class="row" href="darkroom.html">Darkroom for Mac <span>↗</span></a>
-      <p>Our optional reference app connects Dial In to the camera and turns a shoot into a magazine, a carousel and Stories. The SDK and CLI work independently.</p>
+      <p>Drag across a real photo to compare the camera JPEG with approximate previews. Use the optional <a href="https://github.com/maam00/fujikit/tree/main/PreviewKit">Swift preview library</a> or local Python <a href="https://github.com/maam00/fujikit/tree/main/benchmarks">benchmark scripts</a>.</p>
+      <a class="row" href="https://maam00.github.io/fujikit/sensor.html">X-Trans sensor experiment <span>↗</span></a>
+      <p>Offline X100VI mosaic reconstruction notes and synthetic verification checks from the local <a href="https://github.com/maam00/fujikit/blob/main/benchmarks/SENSOR.md">sensor benchmark</a>.</p>
+      <a class="row" href="https://github.com/maam00/fujikit/tree/main/Apps/Darkroom">Darkroom for Mac · Reference app <span>↗</span></a>
+      <p>Optional separate Swift package connecting Dial In, in-camera RAW conversion and local photo layouts. Neither the SDK nor the CLI requires it.</p>
+      <a class="row" href="https://github.com/maam00/fujikit/tree/main/examples/AndroidStarter">Android read-only starter <span>↗</span></a>
+      <p>Experimental X-T50 1.32 base-settings reader verified against simulators only, with zero USB write support or physical hardware verification.</p>
     </div>
   </section>
 </main>

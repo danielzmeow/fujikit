@@ -219,3 +219,85 @@ struct MCPServerTests {
         #expect(badJSON["error"]?.objectValue?["code"] == .int(-32700))
     }
 }
+
+extension MCPServerTests {
+    @Test("Invalid optional fields cannot turn a preview, scoped restore or offline request into a live call")
+    func rejectsMalformedArgumentsBeforeDispatch() async throws {
+        let server = MCPServer(executor: FakeMCPExecutor { _, _ in
+            Issue.record("Unexpected executor dispatch")
+            return MCPToolResult(text: "unexpected")
+        })
+        let cases = [
+            ("fuji_restore", #"{"backup_path":"slots.json","slot":null}"#),
+            ("fuji_restore", #"{"backup_path":"slots.json","slot":1.5}"#),
+            ("fuji_set", #"{"slot":7,"changes":{"color":1},"dry_run":"true"}"#),
+            ("fuji_set", #"{"slot":7,"changes":{"name":true}}"#),
+            ("fuji_set", #"{"slot":7,"changes":{"color":1},"assignments":["shadow=1"]}"#),
+            ("fuji_load", #"{"recipes_path":"a.json","slots":[1,"2"]}"#),
+            ("fuji_load", #"{"recipes_path":"a.json","slots":[1,1]}"#),
+            ("fuji_load", #"{"recipes_path":"a.json","protected_slots":[1],"slots":[1]}"#),
+            ("fuji_load", #"{"recipes_path":"a.json","protected_slots":7}"#),
+            ("fuji_load", #"{"recipes_path":"a.json","dryrun":true}"#),
+            ("fuji_load", #"{"recipes_path":"a.json","backups_dir":"--rehearse"}"#),
+            ("fuji_import_wifi", #"{"require_original":"yes"}"#),
+            ("fuji_import_wifi", #"{"last":0}"#), ("fuji_import_wifi", #"{"dry_run":1}"#),
+            ("fuji_look_restore", #"{"snapshot_path":"s","dry_run":null}"#),
+            ("fuji_diff", #"{"file_b":"b.json"}"#), ("fuji_diff", #"{"file_a":"a.json","file_b":false}"#),
+            ("fuji_propose_set", #"{"slot":1,"assignments":["shadow=1"],"backup_path":""}"#),
+            ("fuji_project", #"{"target":"rawconv","recipe":{},"base_dr":75}"#),
+            ("fuji_rawconv", #"{"raf_path":"a.raf","recipe_path":[]}"#),
+            ("fuji_rawconv", #"{"raf_path":"a.raf","recipes":[false]}"#),
+            ("fuji_info", #"{"timeout_seconds":86401}"#),
+            ("fuji_info", "null"), ("fuji_info", "[]"), ("fuji_info", "false"),
+        ]
+        for (name, args) in cases {
+            let line = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"\#(name)","arguments":\#(args)}}"#
+            let result = try decode(await server.handleLine(line))
+            #expect(result["error"]?.objectValue?["code"] == .int(-32602), "\(name): \(args)")
+        }
+    }
+
+    @Test("Misplaced preview and slot options must not silently disappear")
+    func rejectsMisplacedArguments() async throws {
+        let server = MCPServer(executor: FakeMCPExecutor { _, _ in
+            Issue.record("Unexpected executor dispatch")
+            return MCPToolResult(text: "unexpected")
+        })
+        for params in [#"{"name":"fuji_import_wifi","dry_run":true}"#,
+                       #"{"name":"fuji_restore","arguments":{"backup_path":"a.json"},"slot":1}"#] {
+            let result = try decode(await server.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":\#(params)}"#))
+            #expect(result["error"]?.objectValue?["code"] == .int(-32602))
+        }
+    }
+
+    @Test("Malformed JSON-RPC envelopes cannot authorize a built-in tool")
+    func rejectsMisplacedEnvelope() async throws {
+        let server = MCPServer(executor: FakeMCPExecutor { _, _ in
+            Issue.record("Unexpected executor dispatch")
+            return MCPToolResult(text: "unexpected")
+        })
+        for fields in [#""jsonrpc":"2.0","id":3,"dry_run":true"#,
+                       #""jsonrpc":"2.0","id":3,"arguments":{"dry_run":true}"#,
+                       #""jsonrpc":"2.0","id":null"#, #""jsonrpc":"2.0","id":false"#,
+                       #""jsonrpc":"1.0","id":1"#, #""id":1"#] {
+            let line = #"{\#(fields),"method":"tools/call","params":{"name":"fuji_import_wifi"}}"#
+            let result = try decode(await server.handleLine(line))
+            #expect(result["error"]?.objectValue?["code"] == .int(-32600))
+        }
+    }
+
+    @Test("Keep omitted arguments, explicit dry runs and third-party tools working")
+    func validAndCustomArguments() async throws {
+        let custom = MCPToolDefinition(name: "custom", description: "", readOnly: true, inputSchema: .object([:]))
+        let server = MCPServer(tools: MCPServer.defaultTools + [custom], executor: FakeMCPExecutor { name, args in
+            if name == "fuji_set" { #expect(args["dry_run"] == .bool(true)) }
+            return MCPToolResult(text: name)
+        })
+        for params in [#"{"name":"fuji_info"}"#, #"{"name":"custom","arguments":{"a":null}}"#,
+                       #"{"name":"fuji_import_wifi","arguments":{"require_original":true,"dry_run":true},"_meta":{"progressToken":1}}"#,
+                       #"{"name":"fuji_set","arguments":{"slot":1,"changes":{"shadow":0.5},"dry_run":true}}"#] {
+            let result = try decode(await server.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":\#(params)}"#))
+            #expect(result["result"]?.objectValue?["isError"] == .bool(false))
+        }
+    }
+}

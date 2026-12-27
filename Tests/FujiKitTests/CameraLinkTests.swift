@@ -113,3 +113,76 @@ struct CameraLinkTests {
         #expect(report.slots[0].rejected == ["clarity skipped (camera must be in single-shot drive mode)"])
     }
 }
+
+extension CameraLinkTests {
+    @Test("The mock preserves the request while readback and the next backup retain refused properties")
+    func rejectedPropertyReadback() async throws {
+        let link = MockCameraLink(scenario: .rejects(propID: FujiProp.clarity), searchDelay: .zero, perSlot: .zero)
+        let requested = Recipe(name: "Try it", filmSim: .provia, shadow: 1.5, clarity: 3, why: "test metadata")
+        let placement = FujiSettingsFile.LookPlacement(slot: 7, recipe: requested)
+        let first = try await link.load(placements: [placement], onBackup: { _ in })
+        #expect(!first.isClean)
+        #expect(!first.slots[0].written.contains { $0.propID == FujiProp.clarity })
+        #expect(link.slots[7] == requested)
+        let readback = try await link.readSlots()
+        let slot = readback.slots[6]
+        #expect(slot.values.clarity == 0 && slot.values.shadowTone == 1.5)
+        #expect(slot.rawProps.first { $0.id == FujiProp.clarity } == first.backup.slots[0].rawProps.first { $0.id == FujiProp.clarity })
+        #expect(readback.slots[0].name == "C1")
+        let again = try await link.load(placements: [placement], onBackup: { _ in })
+        #expect(again.backup.slots == [slot])
+    }
+
+    @Test("A rejected C3 film simulation leaves the requested look available for draft review")
+    func rejectedFilmSimulationDraft() async throws {
+        let link = MockCameraLink(scenario: .rejects(propID: FujiProp.filmSimulation), searchDelay: .zero, perSlot: .zero)
+        let draft = Recipe(name: "Draft", filmSim: .classicChrome)
+        let result = try await link.load(placements: [.init(slot: 3, recipe: draft)], onBackup: { _ in })
+        #expect(!result.isClean)
+        #expect(link.slots[3]?.filmSim == .classicChrome)
+        let bank = try await link.readSlots()
+        #expect(bank.slots[2].recipe?.filmSim == .provia)
+        #expect(bank.slots[2].name == draft.slotName)
+    }
+
+    @Test("A refused cursor or name cannot install the requested mock recipe")
+    func rejectedSelection() async throws {
+        for id in [FujiProp.slot, FujiProp.name] {
+            let link = MockCameraLink(scenario: .rejects(propID: id), searchDelay: .zero, perSlot: .zero)
+            await #expect(throws: CameraError.self) {
+                try await link.load(looks: [Recipe(name: "No change", filmSim: .provia, clarity: 1)])
+            }
+            #expect(link.slots.isEmpty)
+            let readback = try await link.readSlots()
+            #expect(readback.slots[0].name == "C1")
+        }
+    }
+
+    @Test("An intentional disconnect publishes a separate status while preserving the last operation")
+    func mockConnectionChanges() async throws {
+        let link = MockCameraLink(searchDelay: .zero, perSlot: .zero)
+        var stream = link.connectionChanges.makeAsyncIterator()
+        #expect(await stream.next() == false)
+        try await link.load(looks: [Recipe(name: "Saved", filmSim: .provia)])
+        #expect(await stream.next() == true)
+        #expect(link.isConnected)
+        await link.disconnect()
+        #expect(await stream.next() == false)
+        #expect(!link.isConnected)
+        #expect(await link.deviceInfo == nil)
+        #expect(link.currentState == .done)
+        var late = link.connectionChanges.makeAsyncIterator()
+        #expect(await late.next() == false)
+        let readback = try await link.readSlots()
+        #expect(await stream.next() == true)
+        #expect(readback.slots.first?.name == "Saved")
+
+        let pulled = MockCameraLink(scenario: .unplugged(atSlot: 1), searchDelay: .zero, perSlot: .zero)
+        try await pulled.connect()
+        var cable = pulled.connectionChanges.makeAsyncIterator()
+        #expect(await cable.next() == true)
+        await #expect(throws: CameraError.self) { try await pulled.load(looks: [Recipe(name: "Unplug", filmSim: .provia)]) }
+        #expect(await cable.next() == false)
+        #expect(!pulled.isConnected)
+    }
+}

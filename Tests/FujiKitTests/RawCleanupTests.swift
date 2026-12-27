@@ -3,7 +3,7 @@ import Testing
 @testable import FujiKit
 
 /// Pass through the real fake-camera state machine, changing only the selected replies.
-private actor RawReplies: PTPTransport {
+private actor RawReplies: SimulatedRAWTransport {
     let camera: FakeRawConvCamera
     var lists: [Int: Data] = [:]
     var missing: UInt16?
@@ -79,7 +79,21 @@ struct RawCleanupTests {
             let converter = try await replies.loaded()
             await #expect(throws: CameraError.self) { try await converter.render(.unchanged) }
             #expect(await !replies.camera.ops.contains(Op.deleteObject))
+            #expect(await converter.hadUncertainOutcome)
+            await #expect(throws: CameraError.self) { try await converter.connect() }
+            await #expect(throws: CameraError.self) { try await converter.loadRaf(data: FakeRawConvCamera.tinyRAF()) }
         }
+    }
+
+    @Test("An unconfirmed thumbnail never falls back to a second download or permits deletion")
+    func missingThumbnail() async throws {
+        let replies = RawReplies(missing: Op.getThumb)
+        let converter = try await replies.loaded()
+        await #expect(throws: CameraError.self) { try await converter.render(.unchanged, thumbnail: true) }
+        let ops = await replies.camera.ops
+        #expect(ops.contains(Op.getThumb))
+        #expect(!ops.contains(Op.getObject) && !ops.contains(Op.deleteObject))
+        #expect(await converter.hadUncertainOutcome)
     }
 
     @Test("Unconfirmed uploads stop before rendering. Unknown USB mode prevents uploads.")

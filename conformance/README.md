@@ -1,6 +1,17 @@
 # Test your client
 
-Choose [Recipe Exchange v1](recipe-v1) for recipes and lists, [Recipe Archive v2](recipe-archive-v2) for additional camera settings, or the trace below for USB command sequences.
+Portable, offline conformance fixtures shared between Swift and other languages. None of these synthetic fixtures qualifies physical hardware.
+
+| Suite | Covers | Swift verification |
+| --- | --- | --- |
+| [`qualify-usb.trace.json`](qualify-usb.trace.json) | Canonical 12-scenario USB qualification command trace (`fujikit.qualify-usb.conformance.v1`) | `swift test --filter ConformanceTraceTests` |
+| [`safety-contract.v1.json`](safety-contract.v1.json) | Executable safety obligations across USB slots, photo import, and BLE GATT | `swift test --filter SafetyContractTests` |
+| [`ble-wake-v1/`](ble-wake-v1/) | 7 synthetic BLE AP-wake notification, retry, and timeout cases | `swift test --filter PortableCameraCasesTests` |
+| [`x-t4-usb-v1/`](x-t4-usb-v1/) | 12 synthetic X-T4 USB slot preflight and property-omission cases | `swift test --filter PortableCameraCasesTests` |
+| [`raw-usb.v1.json`](raw-usb.v1.json) | Synthetic X100VI USB in-camera RAW conversion command sequence (`fujikit.raw-usb.v1`) | `swift test --filter RawProtocolTests` |
+| [`recipe-v1/`](recipe-v1/) | Recipe Exchange v1 JSON Schema and 33 interchange vectors | `swift test --filter RecipeExchangeTests` |
+| [`recipe-archive-v2/`](recipe-archive-v2/) | Recipe Archive v2 schema, 54 reference cases, and multi-language adapters | `swift test --filter RecipeArchiveTests` |
+| [`clients/`](clients/) | Cross-client v1/v2 field preservation and refusal matrix | `node conformance/clients/check.mjs` |
 
 ## Conformance trace for `fuji qualify-usb`
 
@@ -85,3 +96,11 @@ For Rust, TypeScript or WebUSB, decode each scenario, start a fresh simulated X1
 - For confirmed writes, check the requested contents and the rest of the simulated bank independently of the report. Grain Off must be written as 1 and verified by reading D195. Only 1, 6 and 7 are equivalent. A simulated read override can disagree with storage. Require the corresponding mismatch for a non-equivalent grain value.
 
 Swift clients can use `FaultInjectingPTPTransport` directly and `SafetyContract.shrink` to minimize a failure. The reducer checks the original failure before replacing the label, rejects invalid candidates and keeps the same failed obligations. Keep hardware serials and backup data out of reports.
+
+## Additional portable protocol fixtures
+
+Three focused synthetic fixtures cover BLE Wi-Fi wake, X-T4 USB slot preflight decisions, and USB RAW conversion without requiring hardware, camera captures, or network access:
+
+- **[`ble-wake-v1/`](ble-wake-v1/)** ([`README.md`](ble-wake-v1/README.md), [`cases.json`](ble-wake-v1/cases.json)): 7 synthetic BLE `AP_STATE` wake scenarios exercising notification subscription, credential read, stale-notification draining before `FUNCTION_LAUNCH` (`0300`), 200 ms busy retry limits (3 attempts), and timeout handling. Replayed against `FujiWifiWake.run` via `swift test --filter PortableCameraCasesTests`.
+- **[`x-t4-usb-v1/`](x-t4-usb-v1/)** ([`README.md`](x-t4-usb-v1/README.md), [`cases.json`](x-t4-usb-v1/cases.json)): 12 synthetic X-T4 USB slot preflight cases exercising firmware allowlisting (`read-only`), C1–C7 slot bounds (`outside-slots`), film simulation validation (`unverified-film`, `unavailable-film`), and model-specific property omission (`omit-setting` for Smooth Skin `0xD198`). Replayed against `CameraCompatibility` and `SlotEncoder` via `swift test --filter PortableCameraCasesTests`.
+- **[`raw-usb.v1.json`](raw-usb.v1.json)**: Synthetic X100VI USB RAW conversion trace (`fujikit.raw-usb.v1`) covering one RAF upload (`900C` + `900D`), base `D185` profile read, an unchanged preview conversion (`D183 = 0`), a patched Classic Chrome full conversion (`D183 = 1`), and cleanup restricted solely to newly created render handles (`90000001`, `90000002`, leaving pre-existing `00000001` untouched). Replayed against `FujiRawConverter` via `swift test --filter RawProtocolTests`.

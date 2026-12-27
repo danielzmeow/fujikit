@@ -20,14 +20,25 @@ public final class ImageCaptureTransport: PTPTransport {
     /// Every step and PTP transaction, for debugging (`fuji --verbose`).
     public var trace: (@Sendable (String) -> Void)?
 
+    /// Called after a Fujifilm arrival or departure, with selection state updated.
+    public var onChange: (@MainActor () -> Void)?
+    /// Advances for each new selection, including a USB mode change on the same body.
+    public private(set) var arrival: Int = 0
     public private(set) var cameraName: String?
     public private(set) var usbProductID: Int?
     public var hasCamera: Bool { camera != nil }
 
     private let browser = ICDeviceBrowser()
     private var proxy: ICCDelegateProxy?
+    private var deviceProxy: ICCDelegateProxy?
+    private let devices = USBDeviceLifecycle<ICCameraDevice>()
+    private var opening = false
+    private var transacting = false
+    private var closing = false
     private var camera: ICCameraDevice?
     private var sessionOpen = false
+    // A failed operation retires this session, but it can still need an ICC close.
+    private var closeRequired = false
     private var catalogReady = false
     private var started = false
     private let deviceSignal = MainSignal()
@@ -46,12 +57,12 @@ public final class ImageCaptureTransport: PTPTransport {
     deinit {
         let cam = camera
         if !started, cam == nil { return }
-        let box = UncheckedBox((browser, cam, proxy))
+        let box = UncheckedBox((browser, cam, proxy, deviceProxy))
         DispatchQueue.main.async {
-            box.value.1?.delegate = nil
+            if box.value.1?.delegate === box.value.3 { box.value.1?.delegate = nil }
             box.value.0.delegate = nil
             box.value.0.stop()
-            _ = box.value.2
+            withExtendedLifetime(box) {}
         }
     }
 
@@ -71,52 +82,75 @@ public final class ImageCaptureTransport: PTPTransport {
     // MARK: PTPTransport
 
     public func open(timeout: Duration) async throws {
+        try await open(timeout: timeout, catalogTimeout: nil)
+    }
+
+    /// Override the catalog wait for this open only. Zero or less skips enumeration.
+    public func open(timeout: Duration, catalogTimeout: Duration?) async throws {
+        let effectiveCatalogTimeout = catalogTimeout ?? self.catalogTimeout
+        guard !opening, !closing, !transacting else {
+            throw CameraError.invalid("Wait for the current USB operation to finish.")
+        }
+        guard sessionOpen || !closeRequired else {
+            throw CameraError.disconnected("close the previous USB session before reconnecting")
+        }
+        opening = true
+        defer { opening = false }
+        try Task.checkCancellation()
         startBrowsing()
+        let generation = devices.generation
         if camera == nil {
             emit("waiting up to \(timeout) for a Fujifilm camera")
             _ = await deviceSignal.wait(timeout: timeout)
         }
+        try Task.checkCancellation()
         guard let camera else { throw CameraError.noCamera }
+        try devices.check(camera, generation)
         #if os(iOS)
         // iPhone and iPad ask the user once before an app may send commands to a camera.
         if browser.controlAuthorizationStatus != .authorized {
             emit("requesting camera control authorization")
-            let status = await withCheckedContinuation { (cont: CheckedContinuation<ICAuthorizationStatus, Never>) in
-                browser.requestControlAuthorization { @Sendable status in cont.resume(returning: status) }
+            let allowed: Bool = try await devices.request(timeout: timeout, description: "requesting camera control") { reply in
+                browser.requestControlAuthorization { @Sendable status in reply(.success(status == .authorized)) }
             }
-            guard status == .authorized else { throw CameraError.notAuthorized }
+            try devices.check(camera, generation)
+            guard allowed else { throw CameraError.notAuthorized }
         }
         #endif
         if !sessionOpen {
             let started = ContinuousClock.now
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-                let once = OnceFlag()
+            // A delayed close/catalog event from the last open has a different proxy.
+            attachDelegate(to: camera)
+            let _: Void = try await devices.request(timeout: .seconds(20), description: "opening the USB session") { reply in
+                closeRequired = true
                 camera.requestOpenSession(options: [:]) { @Sendable error in
-                    guard once.claim() else { return }
                     if let error {
-                        cont.resume(throwing: CameraError.transport("Couldn't open a USB session: \(error.localizedDescription)"))
+                        reply(.failure(.transport("Couldn't open a USB session: \(error.localizedDescription)")))
                     } else {
-                        cont.resume()
+                        reply(.success(()))
                     }
                 }
-                Task {
-                    try? await Task.sleep(for: .seconds(20))
-                    if once.claim() { cont.resume(throwing: CameraError.timeout("opening the USB session")) }
-                }
             }
+            try devices.check(camera, generation)
             sessionOpen = true
             emit("session open on \(camera.name ?? "camera") in \(ContinuousClock.now - started)")
         }
-        if !catalogReady {
-            let ready = await readySignal.wait(timeout: catalogTimeout)
-            emit(ready ? "catalog ready" : "catalog still loading after \(catalogTimeout); going ahead")
+        if !catalogReady, effectiveCatalogTimeout > .zero {
+            let ready = await readySignal.wait(timeout: effectiveCatalogTimeout)
+            try devices.check(camera, generation)
+            try Task.checkCancellation()
+            emit(ready ? "catalog ready" : "catalog still loading after \(effectiveCatalogTimeout); going ahead")
         }
     }
 
     public func close() async {
-        guard let camera, sessionOpen else { return }
-        sessionOpen = false
-        catalogReady = false
+        guard !closing else { return }
+        closing = true
+        defer { closing = false }
+        let wasOpen = closeRequired
+        closeRequired = false
+        invalidateSession()
+        guard let camera, wasOpen else { return }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let once = OnceFlag()
             camera.requestCloseSession(options: [:]) { @Sendable _ in
@@ -135,9 +169,14 @@ public final class ImageCaptureTransport: PTPTransport {
     func retireBrowser() {
         guard started else { return }
         started = false
-        if camera?.delegate === proxy { camera?.delegate = nil }
+        closeRequired = false
+        invalidateSession()
+        devices.reset()
+        if camera?.delegate === deviceProxy { camera?.delegate = nil }
+        deviceProxy = nil
         browser.delegate = nil
         browser.stop()
+        proxy = nil
         camera = nil
         cameraName = nil
         usbProductID = nil
@@ -145,38 +184,36 @@ public final class ImageCaptureTransport: PTPTransport {
 
     public func transact(_ operation: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult {
         guard let camera else { throw CameraError.disconnected("camera unplugged") }
-        guard sessionOpen else { throw CameraError.disconnected("no open session") }
+        guard sessionOpen, !opening, !closing else { throw CameraError.disconnected("no open session") }
+        guard !transacting else { throw CameraError.invalid("Await the current USB command.") }
+        try Task.checkCancellation()
+        transacting = true
+        defer { transacting = false }
+        let generation = devices.generation
         transactionID &+= 1
-        let command = PTPContainer.command(operation, transactionID: transactionID, params: params).pack()
+        let currentID = transactionID
+        let command = PTPContainer.command(operation, transactionID: currentID, params: params).pack()
         let limit = timeout ?? commandTimeout
         let opName = String(format: "0x%04X", operation)
-        let (data, response): (Data, Data) = try await withCheckedThrowingContinuation { cont in
-            let once = OnceFlag()
-            camera.requestSendPTPCommand(command, outData: dataOut) { @Sendable (data: Data, response: Data, error: (any Error)?) in
-                guard once.claim() else { return }
-                if let error {
-                    cont.resume(throwing: CameraError.transport("PTP \(opName) failed: \(error.localizedDescription)"))
-                } else {
-                    cont.resume(returning: (data, response))
+        let data: Data
+        let result: PTPResult
+        do {
+            let response: Data
+            (data, response) = try await devices.request(timeout: limit, description: "PTP \(opName) after \(limit)") { reply in
+                camera.requestSendPTPCommand(command, outData: dataOut) { @Sendable data, response, error in
+                    if let error {
+                        reply(.failure(.transport("PTP \(opName) failed: \(error.localizedDescription)")))
+                    } else {
+                        reply(.success((data, response)))
+                    }
                 }
             }
-            Task {
-                try? await Task.sleep(for: limit)
-                if once.claim() { cont.resume(throwing: CameraError.timeout("PTP \(opName) after \(limit)")) }
-            }
-        }
-        let r = [UInt8](response)
-        let result: PTPResult
-        if r.count >= 8 {
-            var rp: [UInt32] = []
-            var off = PTPContainer.headerSize
-            while off + 4 <= r.count && rp.count < 5 {
-                rp.append(LE.u32(r, off))
-                off += 4
-            }
-            result = PTPResult(code: LE.u16(r, 6), params: rp, data: data)
-        } else {
-            result = PTPResult(code: PTP.Response.ok, data: data, responseMissing: true)
+            try devices.check(camera, generation)
+            result = try Self.decodeResponse(response, data: data, transactionID: currentID)
+            if result.code == PTP.Response.sessionNotOpen { invalidateSession() }
+        } catch {
+            if devices.generation == generation { invalidateSession() }
+            throw error
         }
         if let trace {
             let p = params.map { String(format: "%X", $0) }.joined(separator: ",")
@@ -186,42 +223,112 @@ public final class ImageCaptureTransport: PTPTransport {
         return result
     }
 
+    /// An absent response retains the legacy assumed-OK label. A malformed
+    /// or stale response is not an acknowledgment of this operation.
+    nonisolated static func decodeResponse(_ response: Data, data: Data, transactionID: UInt32) throws -> PTPResult {
+        if response.isEmpty { return PTPResult(code: PTP.Response.ok, data: data, responseMissing: true) }
+        guard response.count <= PTPContainer.headerSize + 20, response.count.isMultiple(of: 4),
+              PTPContainer.length(of: response) == response.count,
+              let packet = try? PTPContainer.unpack(response), packet.type == PTP.ContainerType.response,
+              packet.transactionID == transactionID else {
+            throw CameraError.transport("Malformed or stale USB response. Reconnect and inspect the camera before continuing.")
+        }
+        return PTPResult(code: packet.code, params: packet.params, data: data)
+    }
+
     // MARK: Delegate events (hopped to the main actor by the proxy)
 
-    fileprivate func deviceAdded(_ device: ICDevice) {
-        guard started, camera == nil, let found = device as? ICCameraDevice else { return }
-        guard Int(found.usbVendorID) == PTP.fujifilmVendorID else {
-            emit("ignoring non-Fujifilm camera \(found.name ?? "?") (vendor 0x\(String(found.usbVendorID, radix: 16)))")
-            return
-        }
+    nonisolated static func enqueueDelegateEvent(_ body: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { body() } }
+    }
+
+    fileprivate func accepts(_ source: ICCDelegateProxy) -> Bool {
+        started && (source === proxy || source === deviceProxy)
+    }
+
+    private func attachDelegate(to device: ICCameraDevice) {
+        let fresh = ICCDelegateProxy(owner: self)
+        device.delegate = fresh
+        deviceProxy = fresh
+    }
+
+    private func select(_ found: ICCameraDevice) {
+        arrival += 1
         camera = found
         cameraName = found.name
         usbProductID = Int(found.usbProductID)
-        found.delegate = proxy
+        attachDelegate(to: found)
         emit("found \(found.name ?? "Fujifilm") (PID 0x\(String(found.usbProductID, radix: 16)), transport \(found.transportType ?? "?"))")
         deviceSignal.fireAll()
     }
 
-    fileprivate func deviceRemoved(_ device: ICDevice) {
-        guard let camera, device == camera else { return }
-        emit("camera removed")
-        self.camera = nil
-        cameraName = nil
-        usbProductID = nil
+    private func invalidateSession() {
+        devices.invalidate()
+        clearSession()
+    }
+
+    private func clearSession() {
         sessionOpen = false
         catalogReady = false
+        deviceSignal.fireAll()
         readySignal.fireAll()
     }
 
+    private static func identity(_ device: ICCameraDevice) -> USBDeviceIdentity {
+        #if os(macOS)
+        let serial = device.serialNumberString
+        #else
+        let serial: String? = nil
+        #endif
+        return USBDeviceIdentity(location: device.usbLocationID, serial: serial)
+    }
+
+    // The lifecycle has already invalidated pending requests for the old object.
+    private func deselect(_ old: ICCameraDevice) {
+        if old.delegate === deviceProxy { old.delegate = nil }
+        deviceProxy = nil
+        camera = nil
+        cameraName = nil
+        usbProductID = nil
+        closeRequired = false
+        clearSession()
+    }
+
+    fileprivate func deviceAdded(_ device: ICDevice) {
+        guard started, let found = device as? ICCameraDevice,
+              Int(found.usbVendorID) == PTP.fujifilmVendorID, !devices.contains(found) else { return }
+        // A timed-out open may still have acquired an ICC session. Its
+        // close completion must never affect the replacement device.
+        let changed = devices.add(found, sessionActive: sessionOpen || opening || transacting,
+                                  identity: Self.identity, onReplacement: { old in
+            if self.closeRequired { old.requestCloseSession(options: [:]) { @Sendable _ in } }
+        })
+        if changed {
+            if let camera { deselect(camera) }
+            select(found)
+        }
+        onChange?()
+    }
+
+    fileprivate func deviceRemoved(_ device: ICDevice) {
+        guard started, let removed = device as? ICCameraDevice, devices.contains(removed) else { return }
+        if devices.remove(removed) {
+            emit("camera removed")
+            deselect(removed)
+            if let next = devices.selected { select(next) }
+        }
+        onChange?()
+    }
+
     fileprivate func sessionClosed(_ device: ICDevice, _ error: (any Error)?) {
-        guard let camera, device == camera else { return }
-        sessionOpen = false
-        catalogReady = false
+        guard device === camera else { return }
+        closeRequired = false
+        invalidateSession()
         emit("session closed by ImageCaptureCore" + (error.map { " (\($0.localizedDescription))" } ?? ""))
     }
 
     fileprivate func catalogComplete(_ device: ICDevice) {
-        guard let camera, device == camera else { return }
+        guard device === camera, !closing, closeRequired else { return }
         catalogReady = true
         readySignal.fireAll()
     }
@@ -240,8 +347,8 @@ private final class ICCDelegateProxy: NSObject, ICDeviceBrowserDelegate, ICCamer
     private func hop(_ device: ICDevice, _ body: @escaping @MainActor (ImageCaptureTransport, ICDevice) -> Void) {
         let box = UncheckedBox(device)
         let owner = owner
-        Task { @MainActor in
-            guard let owner else { return }
+        ImageCaptureTransport.enqueueDelegateEvent {
+            guard let owner, owner.accepts(self) else { return }
             body(owner, box.value)
         }
     }
@@ -289,12 +396,17 @@ final class MainSignal {
 
     func wait(timeout: Duration) async -> Bool {
         let id = UUID()
-        return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-            waiters[id] = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: timeout)
-                self?.resume(id, false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+                guard !Task.isCancelled else { cont.resume(returning: false); return }
+                waiters[id] = cont
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: timeout)
+                    self?.resume(id, false)
+                }
             }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resume(id, false) }
         }
     }
 

@@ -146,6 +146,14 @@ public enum BLESlotWriter {
 
     // MARK: Write
 
+    /// - Parameter placements: Requested recipes and destination slots.
+    /// - Parameter camera: The selected Bluetooth camera or a simulated device.
+    /// - Parameter expectedIdentity: Optional previously observed identity for comparison against the backup.
+    /// - Parameter allowInferred: Allow provisional encodings during research. Production write restrictions still apply.
+    /// - Parameter codes: Reviewed camera value mappings.
+    /// - Parameter timing: Transfer timing. Use real timing with equipment.
+    /// - Parameter onBackup: Save the private original and throw on failure before changing settings.
+    /// - Parameter onStep: Reports operation progress.
     /// - Parameter protectedSlots: slots the person marked "never touch": a placement into one is refused before the
     ///   camera is contacted.
     public static func write(
@@ -442,6 +450,11 @@ public enum BLESlotWriter {
     /// - Parameters:
     ///   - backup: the stored backup (taken before Dial In wrote).
     ///   - backupFirmware: the firmware it was taken on, when known (a different one now is refused).
+    ///   - camera: The selected Bluetooth camera.
+    ///   - timing: Transfer timing for the session.
+    ///   - protectedSlots: Slots excluded from restoration.
+    ///   - slots: Records to restore from the saved settings file.
+    ///   - onStep: Reports operation progress.
     ///   - onFresh: keeps the camera's file as it is right now, before anything is sent (so this is undoable too).
     public static func restore(
         _ backup: Data, slots: Set<Int>, to camera: any FujiBLECamera, backupFirmware: String? = nil,
@@ -486,7 +499,7 @@ public enum BLESlotWriter {
         do { storedFile = try FujiSettingsFile(backup) } catch {
             throw WriteError.unsupportedCamera("This backup isn't a file FujiKit can put back (\(error)). Nothing was written.")
         }
-        guard !stored.serial.isEmpty else {
+        guard stored.hasCameraIdentity else {
             throw WriteError.differentCamera("This backup doesn't say which camera it came from, so FujiKit won't put it back. Nothing was written.")
         }
 

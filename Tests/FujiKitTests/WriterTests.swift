@@ -118,7 +118,7 @@ struct WriterTests {
         let reads = await fake.reads
         #expect(reads.first == FujiProp.slot)
         #expect(reads.dropFirst().first == FujiProp.name)
-        #expect(Array(reads.dropFirst(2)) == Array(FujiProp.slotBlock) + [FujiProp.slot])
+        #expect(Array(reads.dropFirst(2)) == Array(FujiProp.slotBlock))
         #expect(!reads.contains(FujiProp.liveImageSize))
         #expect(snap.name == "Seeded")
         #expect(snap.recipe == .testLook(name: "Seeded"))

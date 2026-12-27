@@ -1,5 +1,6 @@
 // The import engine, shared by every route: list → keep today's (or `since`) wanted files → drop what's already in
 // the library → thumbnails first → full files newest first → verify → move into the day folder → manifest.json.
+import Darwin
 import Foundation
 
 /// Something that can list photos and hand them over: the camera over USB (ImageCaptureCore), the camera's Wi-Fi
@@ -18,8 +19,21 @@ public protocol PhotoSource: AnyObject, Sendable {
     func close() async
 }
 
+// Only the built-in PTP sources support requesting a different size.
+// Third-party sources keep the same PhotoSource contract and byte-count check.
+private protocol SizeSelectableSource: PhotoSource {
+    var photoSize: PhotoSize { get async }
+    func setPhotoSize(_ size: PhotoSize) async
+}
+
+extension FujiWifiCamera: SizeSelectableSource {}
+extension PTPCardSource: SizeSelectableSource {}
+
 public enum PhotoImporter {
     private static func validate(_ options: ImportOptions) throws {
+        guard !(options.requireOriginal && options.thumbsOnly) else {
+            throw ImportError.invalid("Choose either thumbnails only or required originals.")
+        }
         guard (options.limit ?? 0) >= 0, (options.last ?? 0) >= 0 else {
             throw ImportError.invalid("Import limits cannot be negative.")
         }
@@ -70,7 +84,15 @@ public enum PhotoImporter {
         // needs it before downloading; otherwise each file is dated from its own EXIF once it's here (see commit below).
         for k in items.indices where items[k].captured == nil && options.since != nil {
             try Task.checkCancellation()
-            if let t = try? await probeDate(items[k], source: source) { items[k].captured = t }
+            do {
+                items[k].captured = try await probeDate(items[k], source: source)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as ImportError where error.isLinkFailure {
+                throw error
+            } catch {
+                // Unsupported probes and unreadable EXIF leave this file undated.
+            }
         }
 
         var tooOld = 0, undated = 0
@@ -118,7 +140,8 @@ public enum PhotoImporter {
                 todo.append((item, day, item.name))
                 continue
             }
-            switch try await library.status(of: item, day: day, route: route, recordAdoption: !options.dryRun) {
+            switch try await library.status(of: item, day: day, route: route, recordAdoption: !options.dryRun,
+                                            requireOriginal: options.requireOriginal) {
             case .new(let fileName): todo.append((item, day, fileName))
             case .already: already += 1
             case .adopted:
@@ -182,22 +205,39 @@ public enum PhotoImporter {
             events(.downloading(item, index: index + 1, of: todo.count))
             let t0 = ContinuousClock.now
             do {
-                let staged = try await library.stagingURL(for: item)
-                let bytes = try await source.download(item, to: staged) { got, total in events(.progress(item, bytes: got, total: total)) }
+                if options.requireOriginal, (item.size ?? 0) <= 0 {
+                    throw ImportError.incomplete("\(item.name): original size unknown. Use a source that reports the original byte count.")
+                }
+                if try await library.hasLegacyPartial(for: item) {
+                    events(.note("\(item.name): retained an older partial in .incoming. Starting a separate transfer because its source cannot be verified."))
+                }
+                // This hint separates staging names for known sources. Only
+                // the provider knows the actual representation and may resume it.
+                let resized = await (source as? any SizeSelectableSource)?.photoSize == .resized
+                let staged = try await library.stagingURL(for: item, route: route,
+                                                          requireOriginal: options.requireOriginal, resized: resized)
+                let bytes = try await download(item, from: source, to: staged, requireOriginal: options.requireOriginal) {
+                    got, total in events(.progress(item, bytes: got, total: total))
+                }
                 try Task.checkCancellation()
-                try ImportPath.checkNode(staged)
-                guard bytes > 0, try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize == bytes else {
+                let staging = try ImportDirectory.pin(staged.deletingLastPathComponent())
+                let leaf = staged.lastPathComponent
+                guard bytes > 0, let file = try staging.info(leaf),
+                      file.st_mode & S_IFMT == S_IFREG, file.st_size == bytes else {
                     throw ImportError.incomplete("\(item.name): the downloaded file size could not be verified")
                 }
                 if item.kind == .jpeg && !JPEGCheck.isComplete(staged) {
-                    try? FileManager.default.removeItem(at: staged)
+                    unlinkat(staging.fd, leaf, 0)
                     throw ImportError.incomplete("\(item.name) arrived but doesn't end like a JPEG; not kept")
+                }
+                if options.requireOriginal, let want = item.size, bytes != want {
+                    throw ImportError.incomplete("\(item.name): expected the original (\(want) bytes), received \(bytes). File retained in .incoming. Check the camera's resize setting and refresh the listing.")
                 }
                 if let want = item.size, bytes < want {
                     // A whole JPEG that is smaller than announced is a resized copy: an X100VI keeps announcing the
                     // original's length while it resizes (fuji-bridge docs/DEVELOPMENT.md). Keep it, say so.
                     guard item.kind == .jpeg else {
-                        try? FileManager.default.removeItem(at: staged)
+                        unlinkat(staging.fd, leaf, 0)
                         throw ImportError.incomplete("\(item.name): got \(bytes) of \(want) bytes")
                     }
                     events(.note("\(item.name): the camera sent a smaller copy (\(bytes / 1024) KB of \(want / 1024) KB). For originals, turn Bluetooth/SMARTPHONE SETTING › RESIZE IMAGE FOR SMARTPHONE OFF."))
@@ -207,12 +247,21 @@ public enum PhotoImporter {
                 let captured = exif?.captured ?? item.captured
                 var day = entry.day
                 var fileName = entry.fileName
-                if let c = captured, c.dayKey != day {
+                // The strict lookup also considers the capture second. A listing
+                // rounded to minutes must not produce a fresh duplicate on every run.
+                if let c = captured, c.dayKey != day || (options.requireOriginal && c != item.captured) {
                     day = c.dayKey
+                    var identified = item
+                    identified.captured = c
                     if options.reimport {
                         fileName = item.name
-                    } else if case .new(let n) = try await library.status(of: item, day: day, route: route) { fileName = n } else {
-                        try? FileManager.default.removeItem(at: staged)
+                    } else if case .new(let n) = try await library.status(
+                        of: identified, day: day, route: route, recordAdoption: true,
+                        requireOriginal: options.requireOriginal, matchingDownload: staged
+                    ) {
+                        fileName = n
+                    } else {
+                        unlinkat(staging.fd, leaf, 0)
                         events(.skipped(item, "already imported under \(day)"))
                         continue
                     }
@@ -244,6 +293,24 @@ public enum PhotoImporter {
         summary.folders = folders.sorted { $0.path < $1.path }
         summary.seconds = seconds(since: started)
         return summary
+    }
+
+    // A gallery may be configured for browsing. Restore the caller's transfer preference
+    // after the full-size request, including when the transfer is interrupted.
+    static func download(_ item: ImportItem, from source: any PhotoSource, to destination: URL,
+                                 requireOriginal: Bool, progress: @escaping @Sendable (Int, Int?) -> Void) async throws -> Int {
+        if requireOriginal, let camera = source as? any SizeSelectableSource, await camera.photoSize == .resized {
+            await camera.setPhotoSize(.original)
+            do {
+                let bytes = try await camera.download(item, to: destination, progress: progress)
+                await camera.setPhotoSize(.resized)
+                return bytes
+            } catch {
+                await camera.setPhotoSize(.resized)
+                throw error
+            }
+        }
+        return try await source.download(item, to: destination, progress: progress)
     }
 
     /// EXIF date from the first 64 KB (JPEG) or via the RAF header's pointer to its embedded JPEG.

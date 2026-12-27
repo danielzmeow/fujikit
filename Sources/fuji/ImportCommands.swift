@@ -26,6 +26,7 @@ enum ImportCLI {
         fuji import-photos [--model NAME] [--since …] [--deep]  Fujifilm photos already in this Mac's Photos library
         common: --dest <dir> (default ~/Pictures/Dial In)  --no-raw  --movies  --no-thumbs  --dry-run  --limit N
                 --last N (only the newest N files on the card, any date; RAF and JPEG count separately)
+                --require-original  (require the original byte count, even if a smaller copy is saved)
                 --reimport  --timeout <s> (wait for the camera, default 60)  --catalog <s> (USB card listing, default 180)
                 --verbose
         """
@@ -62,7 +63,7 @@ enum ImportCLI {
 
         // Validate the entire request before opening a device, joining Wi-Fi or asking for Photos access.
         @MainActor func validate() throws {
-            var allowed: Set<String> = ["--verbose", "--all", "--dry-run", "--reimport", "--no-raw",
+            var allowed: Set<String> = ["--verbose", "--all", "--dry-run", "--reimport", "--require-original", "--no-raw",
                                         "--movies", "--no-thumbs", "--thumbs-only", "--dest", "--since",
                                         "--last", "--limit", "--timeout", "--catalog"]
             switch command {
@@ -79,8 +80,16 @@ enum ImportCLI {
                 throw ImportError.invalid("Unexpected argument for \(command).\n\(ImportCLI.usage)")
             }
             guard !(flags.contains("--all") && values["--since"] != nil),
+                  !(flags.contains("--thumbs-only") && flags.contains("--require-original")),
                   !(flags.contains("--no-thumbs") && flags.contains("--thumbs-only")) else {
                 throw ImportError.invalid("Conflicting import options.")
+            }
+            // Never consume --dry-run, --rehearse or --require-original as a
+            // missing value. The raw parser cannot otherwise distinguish them.
+            for (key, value) in values {
+                guard !allowed.contains(value), key == "--password" || !value.isEmpty else {
+                    throw ImportError.invalid("Missing value for \(key).")
+                }
             }
             for key in ["--limit", "--last", "--timeout", "--catalog", "--port", "--function", "--client-state"] where values[key] != nil {
                 let bounds: ClosedRange<Int> = switch key {
@@ -382,10 +391,12 @@ enum ImportCLI {
         } else if last != nil {
             since = nil     // --last alone: the newest N files whatever their date
         }
-        return ImportOptions(since: since, thumbnails: !a.flags.contains("--no-thumbs"), thumbsOnly: a.flags.contains("--thumbs-only"),
+        var options = ImportOptions(since: since, thumbnails: !a.flags.contains("--no-thumbs"), thumbsOnly: a.flags.contains("--thumbs-only"),
                              includeRAW: !a.flags.contains("--no-raw"), includeMovies: a.flags.contains("--movies"),
                              includeUndated: a.flags.contains("--all") || (last != nil && since == nil), dryRun: a.flags.contains("--dry-run"),
                              reimport: a.flags.contains("--reimport"), limit: a.int("--limit"), last: last)
+        options.requireOriginal = a.flags.contains("--require-original")
+        return options
     }
 
     static func importRun(_ src: any PhotoSource, _ a: Args, _ library: ImportLibrary) async throws -> ImportSummary {
@@ -399,6 +410,7 @@ enum ImportCLI {
             "every date on the card"
         }
         var header = "into \(library.root.path)/<date>/ · \(scope)"
+        if opts.requireOriginal { header += " · require originals" }
         if opts.thumbsOnly { header += " · previews only" }
         if opts.dryRun { header += " · DRY RUN (nothing is copied)" }
         print(header)

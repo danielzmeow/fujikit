@@ -7,8 +7,14 @@ public actor SharedPTPTransport: PTPTransport {
     private let base: any PTPTransport
     private let ownsBaseClose: Bool
     public private(set) var isOpen: Bool
+    private var generation: UInt64 = 0
+    private var closing = false
+    private var needsClose: Bool
     private var wireBusy = false
+    private var drainWaiter: CheckedContinuation<Void, Never>?
+    private var closeWaiters: [CheckedContinuation<Void, Never>] = []
     private var wireWaiters: [(id: UUID, cont: CheckedContinuation<Void, any Error>)] = []
+    var queuedWireCount: Int { wireWaiters.count }
 
     /// - Parameters:
     ///   - base: The underlying `PTPTransport` (e.g., `ImageCaptureTransport`).
@@ -18,17 +24,28 @@ public actor SharedPTPTransport: PTPTransport {
     public init(wrapping base: any PTPTransport, alreadyOpen: Bool = false, ownsBaseClose: Bool = true) {
         self.base = base
         self.isOpen = alreadyOpen
+        self.needsClose = alreadyOpen
         self.ownsBaseClose = ownsBaseClose
     }
 
     /// Idempotent open: opens `base` once and reuses the open session for subsequent clients.
     public func open(timeout: Duration) async throws {
+        let token = generation
+        try validate(token)
         try await acquireWire()
         defer { releaseWire() }
         try Task.checkCancellation()
+        try validate(token)
         guard !isOpen else { return }
-        try await base.open(timeout: timeout)
-        isOpen = true
+        needsClose = true
+        do {
+            try await base.open(timeout: timeout)
+            try validate(token)
+            isOpen = true
+        } catch {
+            if token == generation { invalidate() }
+            throw error
+        }
     }
 
     /// Safe no-op for individual client `disconnect()` calls (`CameraLink.disconnect()`, `FujiRawConverter.disconnect()`).
@@ -37,22 +54,51 @@ public actor SharedPTPTransport: PTPTransport {
 
     /// Explicitly tear down the shared session, fail any queued waiters, and close `base` if `ownsBaseClose` is true.
     public func closeSession() async {
+        if closing {
+            await withCheckedContinuation { closeWaiters.append($0) }
+            return
+        }
+        closing = true
+        invalidate()
+        // No new owner can acquire the wire while closing. Even a cancelled
+        // closer must wait for the current owner's defer before touching base.
+        if wireBusy {
+            await withCheckedContinuation { drainWaiter = $0 }
+        }
+        if ownsBaseClose && needsClose { await base.close() }
+        needsClose = false
+        closing = false
+        for waiter in closeWaiters { waiter.resume() }
+        closeWaiters.removeAll()
+    }
+
+    private func invalidate() {
+        generation &+= 1
         isOpen = false
         failAllWaiters(CameraError.disconnected("shared PTP session closed"))
-        if ownsBaseClose {
-            await base.close()
-        }
+    }
+
+    private func validate(_ token: UInt64) throws {
+        guard token == generation, !closing else { throw CameraError.disconnected("shared PTP session closed") }
     }
 
     public func transact(_ operation: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult {
+        let token = generation
+        try validate(token)
         try await acquireWire()
         defer { releaseWire() }
         try Task.checkCancellation()
+        try validate(token)
         guard isOpen else { throw CameraError.disconnected("shared PTP session is not open") }
         do {
-            return try await base.transact(operation, params: params, dataOut: dataOut, timeout: timeout)
-        } catch let error as CameraError {
-            if case .disconnected = error { isOpen = false }
+            let result = try await base.transact(operation, params: params, dataOut: dataOut, timeout: timeout)
+            try validate(token)
+            if result.code == PTP.Response.sessionNotOpen { invalidate() }
+            return result
+        } catch {
+            // Unknown errors may represent a lost response. Never silently
+            // reopen a queued command on a different session.
+            if token == generation { invalidate() }
             throw error
         }
     }
@@ -85,12 +131,14 @@ public actor SharedPTPTransport: PTPTransport {
     }
 
     private func releaseWire() {
-        while !wireWaiters.isEmpty {
+        if !wireWaiters.isEmpty {
             let next = wireWaiters.removeFirst()
             next.cont.resume()
             return
         }
         wireBusy = false
+        drainWaiter?.resume()
+        drainWaiter = nil
     }
 
     private func failAllWaiters(_ error: any Error) {

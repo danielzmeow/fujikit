@@ -56,7 +56,19 @@ public actor PTPCardSource: PhotoSource {
     /// D227 = 1 is needed on this body (no ObjectSize property), and whether it is set on the current connection.
     private var realSizeWanted = false
     private var realSizeApplied = false
-    private var forceOriginalsSet = false
+    // The requested preference can change before close. Track what the camera
+    // actually accepted so a pending size switch never skips D226 cleanup.
+    private var appliedPhotoSize: PhotoSize?
+    // PTP handles are only unique within a source. Keep this ID across
+    // reconnects of this card, never infer a physical identity from a filename.
+    private let sourceID = UUID().uuidString
+    // Several partials may predate a reconnect. Finishing one cannot vouch for the others.
+    private var reconnectedSinceDownload = false
+    private var downloading = false
+
+    func transferIdentity(_ item: ImportItem, mode: PhotoSize) -> [String] {
+        [sourceID, route.rawValue, item.id, item.name, item.camera ?? "", item.captured?.iso ?? "", mode.rawValue]
+    }
 
     /// Every command goes through `ReadOnlyPTP` (wrapped here if the caller didn't): an import can't delete, move,
     /// protect, format or send anything to the card, whatever this code asks for.
@@ -79,12 +91,12 @@ public actor PTPCardSource: PhotoSource {
     public func setPhotoSize(_ size: PhotoSize) {
         guard size != photoSize else { return }
         photoSize = size
-        forceOriginalsSet = false
     }
 
     /// After a reconnect the camera forgets D226/D227: put them back before the next command.
     public func sessionReopened() {
-        forceOriginalsSet = false
+        reconnectedSinceDownload = true
+        appliedPhotoSize = nil
         realSizeApplied = false
         described.removeAll()
     }
@@ -92,6 +104,7 @@ public actor PTPCardSource: PhotoSource {
     // MARK: PhotoSource
 
     public func list(hint: ListHint) async throws -> [ImportItem] {
+        guard !downloading else { throw ImportError.invalid("A photo transfer is already in progress.") }
         try await prepareWifi()
         let all: [UInt32]
         if let handles {
@@ -192,6 +205,7 @@ public actor PTPCardSource: PhotoSource {
     public func read(_ item: ImportItem, offset: Int, length: Int) async throws -> Data? {
         let h = try handle(of: item)
         let params = try partialParams(h, offset: offset, length: length)
+        guard !downloading else { throw ImportError.invalid("A photo transfer is already in progress.") }
         try await prepareWifi()
         try await objectInfoFirst(h)
         let r = try await call(PTP.Op.getPartialObject, params, "GetPartialObject", timeout: transferTimeout)
@@ -201,6 +215,9 @@ public actor PTPCardSource: PhotoSource {
 
     public func download(_ item: ImportItem, to destination: URL, progress: @escaping @Sendable (Int, Int?) -> Void) async throws -> Int {
         let h = try handle(of: item)
+        guard !downloading else { throw ImportError.invalid("A photo transfer is already in progress.") }
+        downloading = true
+        defer { downloading = false }
         let transferWindow = window
         guard (512...8 * 1024 * 1024).contains(transferWindow) else {
             throw ImportError.invalid("The photo transfer window must be between 512 bytes and 8 MiB.")
@@ -219,16 +236,37 @@ public actor PTPCardSource: PhotoSource {
         }
         let sizeUntrusted = described[h]?.mayHavePlaceholderSize == true
         try await objectInfoFirst(h)
-        let part = try PartialFile(destination: destination, expected: total)
+        // A wrapper can hide SizeSelectableSource. Bind the accepted wire
+        // representation here, independently of the importer's staging name.
+        let mode = layout == .standard ? PhotoSize.original : appliedPhotoSize
+        guard let mode else { throw ImportError.invalid("No confirmed camera transfer mode.") }
+        let part = try PartialFile(destination: destination, expected: total, identity: transferIdentity(item, mode: mode))
         var offset = part.length
-        if offset > 0 { log("\(item.name): resuming at \(offset) of \(total) bytes") }
         var shortEnd: Int?
         var stalledAt: Int?
-        // A size from GetObjectInfo without D227 = 1 may be Fuji's ~100 KB placeholder: keep asking past it until the
-        // camera has nothing more (one extra round trip per file, only on such bodies).
         do {
-            // An earlier short packet may have recovered. Even then we must
-            // probe the boundary before accepting the placeholder as EOF.
+            if offset > 0, reconnectedSinceDownload {
+                // A new card can reuse the entire metadata tuple, including an absent capture date.
+                let count = min(offset, 512)
+                let probe = try await call(PTP.Op.getPartialObject, try partialParams(h, offset: 0, length: count),
+                                           "GetPartialObject", timeout: transferTimeout)
+                guard layout == .standard || appliedPhotoSize == mode else {
+                    throw ImportError.invalid("Camera transfer mode changed during download.")
+                }
+                guard probe.data.count == count else {
+                    throw ImportError.invalid("Could not verify the partial transfer for \(item.name).")
+                }
+                let local = try ImportDirectory.readFile(at: part.partURL)
+                defer { try? local.close() }
+                if try local.read(upToCount: count) != probe.data {
+                    // Reset only the locked partial we own, keeping its identity and exclusive lock.
+                    try part.truncate(to: 0)
+                    offset = 0
+                    log("\(item.name): photo changed after reconnect; restarting from zero")
+                }
+            }
+            if offset > 0 { log("\(item.name): resuming at \(offset) of \(total) bytes") }
+            // Without D227 the size may be a placeholder. Probe past it even after a short packet recovers.
             while offset < total || sizeUntrusted {
                 try Task.checkCancellation()
                 if offset >= total {
@@ -241,6 +279,9 @@ public actor PTPCardSource: PhotoSource {
                 // device. Only successfully returned data can establish EOF.
                 let r = try await call(PTP.Op.getPartialObject, try partialParams(h, offset: offset, length: ask),
                                        "GetPartialObject", timeout: transferTimeout)
+                guard layout == .standard || appliedPhotoSize == mode else {
+                    throw ImportError.invalid("Camera transfer mode changed during download.")
+                }
                 guard r.data.count <= ask else { throw ImportError.invalid("\(item.name): the camera sent an oversized photo chunk") }
                 if r.data.isEmpty {
                     guard offset > 0 else { throw ImportError.incomplete("\(item.name): the camera sent no bytes") }
@@ -277,7 +318,7 @@ public actor PTPCardSource: PhotoSource {
                 progress(offset, total)
             }
             try Task.checkCancellation()
-            if (layout == .standard || photoSize == .original) && !sizeUntrusted, let expected = item.size, offset < expected {
+            if mode == .original && !sizeUntrusted, let expected = item.size, offset < expected {
                 throw ImportError.incomplete("\(item.name): the full-size photo was requested, but only \(offset) of \(expected) bytes arrived. Try again with image resizing turned off on the camera.")
             }
             try part.finish()
@@ -290,11 +331,11 @@ public actor PTPCardSource: PhotoSource {
     }
 
     public func close() async {
-        if layout == .fujiWifi && forceOriginalsSet {
+        if layout == .fujiWifi && appliedPhotoSize != nil {
             _ = try? await setProp(FujiWifiProp.forceCompression, u16: 0)
             if realSizeApplied { _ = try? await setProp(FujiWifiProp.realSizeInfo, u16: 0) }
             realSizeApplied = false
-            forceOriginalsSet = false
+            appliedPhotoSize = nil
         }
     }
 
@@ -367,8 +408,9 @@ public actor PTPCardSource: PhotoSource {
     private func prepareWifi() async throws {
         try Task.checkCancellation()
         guard layout == .fujiWifi else { return }
-        if !forceOriginalsSet {
-            if photoSize == .resized {
+        if appliedPhotoSize != photoSize {
+            let requested = photoSize
+            if requested == .resized {
                 let rate = try await setProp(FujiWifiProp.resizeRate, u16: FujiWifiProp.resizeRateS)
                 guard rate.isOK || rate.code == PTP.Response.devicePropNotSupported else {
                     throw ImportError.refused("smartphone photo size", code: rate.code)
@@ -380,7 +422,7 @@ public actor PTPCardSource: PhotoSource {
                 let r = try await setProp(FujiWifiProp.forceCompression, u16: 2)
                 guard r.isOK else { throw ImportError.refused("full-size photo transfer", code: r.code) }
             }
-            forceOriginalsSet = true
+            appliedPhotoSize = requested
         }
         if realSizeWanted && !realSizeApplied {
             realSizeApplied = try await setProp(FujiWifiProp.realSizeInfo, u16: 1).isOK

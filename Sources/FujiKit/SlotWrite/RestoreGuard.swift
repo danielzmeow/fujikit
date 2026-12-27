@@ -103,9 +103,14 @@ public struct BackupIdentity: Sendable, Equatable, Codable {
     /// The last four characters of the serial ("··7A7A" on screen); never the whole serial.
     public var serialSuffix: String { String(serial.suffix(4)) }
 
-    /// Same body: same model and the same non-empty serial.
+    var hasCameraIdentity: Bool {
+        !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        !serial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Same body: exact equality of both nonblank identifiers.
     public func isSameCamera(as other: BackupIdentity) -> Bool {
-        !serial.isEmpty && serial == other.serial && model == other.model
+        hasCameraIdentity && serial == other.serial && model == other.model
     }
 }
 

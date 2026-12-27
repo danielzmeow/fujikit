@@ -168,6 +168,11 @@ struct ConformanceTraceTests {
             .appendingPathComponent("conformance/qualify-usb.trace.json")
     }
 
+    @Test func releasedTraceRemainsByteIdentical() throws {
+        let digest = USBQualification.sha256(try Data(contentsOf: Self.file))
+        #expect(digest == "87ab60a8e68e86f2b5c66bd2dd1241018d02de4f1860a98a176d7cd07f52b1a9")
+    }
+
     @Test func theCommittedTraceIsWhatTheCodeSends() async throws {
         var all: [[String: Any]] = []
         for s in Self.scenarios { all.append(await Self.run(s)) }

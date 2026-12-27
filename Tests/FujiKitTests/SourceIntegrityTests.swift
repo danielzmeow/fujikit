@@ -10,12 +10,14 @@ private extension PTPCardSource {
 private actor ScriptedCard: PTPTransport {
     private let results: [PTPResult]
     private(set) var requests = 0
+    private(set) var partials: [[UInt32]] = []
 
     init(_ results: [PTPResult] = []) { self.results = results }
     func open(timeout: Duration) async throws {}
     func close() async {}
     func transact(_ operation: UInt16, params: [UInt32], dataOut: Data?, timeout: Duration?) async throws -> PTPResult {
         requests += 1
+        if operation == PTP.Op.getPartialObject { partials.append(params) }
         guard requests <= results.count else { throw ImportError.invalid("Unexpected request") }
         return results[requests - 1]
     }
@@ -261,4 +263,115 @@ struct SourceIntegrityTests {
         #expect(PhotoLibrarySource.looksFujifilm("DSCF1234.JPG"))
     }
     #endif
+}
+
+// Mirrors a selection wrapper that exposes only the public PhotoSource API.
+private final class OpaqueCard: PhotoSource {
+    let route = ImportRoute.wifi
+    let card: PTPCardSource
+    init(_ card: PTPCardSource) { self.card = card }
+    func list(hint: ListHint) async throws -> [ImportItem] { try await card.list(hint: hint) }
+    func read(_ item: ImportItem, offset: Int, length: Int) async throws -> Data? { nil }
+    func thumbnail(for item: ImportItem) async throws -> Data? { nil }
+    func download(_ item: ImportItem, to destination: URL, progress: @escaping @Sendable (Int, Int?) -> Void) async throws -> Int {
+        try await card.download(item, to: destination, progress: progress)
+    }
+    func close() async { await card.close() }
+}
+
+extension SourceIntegrityTests {
+    @Test(arguments: [false, true])
+    func reconnectChecksPrefixBeforeAlignedResume(swapped: Bool) async throws {
+        let root = try TempDir.make("reconnect")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent(item.name)
+        let photo = ImportItem(id: item.id, name: item.name, size: 2048)
+        let first = Data(repeating: 0x41, count: 1024)
+        let current = (swapped ? Data(repeating: 0x42, count: 1024) : first) + sample
+        func reply(_ data: Data = Data()) -> PTPResult { PTPResult(code: PTP.Response.ok, data: data) }
+        let info = reply(PTPObjectInfo.encode(layout: .fujiWifi, size: 2048, filename: photo.name, captureDate: nil))
+        // No object properties. Both sessions give the same ObjectInfo, including no date.
+        let initial = [reply(), PTPResult(code: PTP.Response.operationNotSupported), reply(), info, info,
+                       reply(first), PTPResult(code: PTP.Response.deviceBusy)]
+        let reopened = [reply(), reply(), info, info, reply(current.prefix(512))]
+        let windows = swapped ? [reply(current.prefix(1024)), reply(sample)] : [reply(sample)]
+        let wire = ScriptedCard(initial + reopened + windows)
+        let card = PTPCardSource(transport: wire, layout: .fujiWifi, route: .wifi)
+        await card.useTestWindow(1024)
+        await #expect(throws: ImportError.self) { try await card.download(photo, to: target) { _, _ in } }
+        #expect(try Data(contentsOf: target.appendingPathExtension("part")) == first)
+        await card.sessionReopened()
+        let size = try await card.download(photo, to: target) { _, _ in }
+        #expect(size == current.count)
+        #expect(try Data(contentsOf: target) == current)
+        let retry = await wire.partials.dropFirst(2)
+        let expected: [[UInt32]] = swapped ? [[1, 0, 512], [1, 0, 1024], [1, 1024, 1024]]
+                                           : [[1, 0, 512], [1, 1024, 1024]]
+        #expect(Array(retry) == expected)
+    }
+
+    @Test(arguments: [1024, 1700])
+    func foreignPartialNeverBecomesAnotherPhoto(length: Int) async throws {
+        let root = try TempDir.make("foreign")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent(item.name)
+        let partial = target.appendingPathExtension("part")
+        let prior = Data(repeating: 0xa5, count: length)
+        try prior.write(to: partial)
+        let wire = ScriptedCard([PTPResult(code: PTP.Response.ok, data: sample)])
+        let card = PTPCardSource(transport: wire, layout: .standard, route: .usb)
+        _ = try await card.download(item, to: target) { _, _ in }
+        #expect(await wire.requests == 1)
+        #expect(try Data(contentsOf: partial) == prior)
+        #expect(try Data(contentsOf: target) == sample)
+    }
+
+    @Test func opaqueResizedRetryFetchesOriginalFromZero() async throws {
+        let root = try TempDir.make("variant")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent(item.name)
+        let ok = PTPResult(code: PTP.Response.ok)
+        let info = PTPResult(code: PTP.Response.ok, data: PTPObjectInfo.encode(
+            layout: .fujiWifi, size: 1024, filename: item.name, captureDate: nil))
+        let small = Data(repeating: 0x41, count: 512)
+        let wire = ScriptedCard([
+            ok, ok, PTPResult(code: PTP.Response.operationNotSupported), ok, info, info,
+            PTPResult(code: PTP.Response.ok, data: small), PTPResult(code: PTP.Response.deviceBusy),
+            ok, info, PTPResult(code: PTP.Response.ok, data: sample.prefix(512)),
+            PTPResult(code: PTP.Response.ok, data: sample.suffix(512))
+        ])
+        let card = PTPCardSource(transport: wire, layout: .fujiWifi, route: .wifi)
+        let source = OpaqueCard(card)
+        await card.useTestWindow(512)
+        await card.setPhotoSize(.resized)
+        await #expect(throws: ImportError.self) {
+            try await PhotoImporter.download(item, from: source, to: target, requireOriginal: false) { _, _ in }
+        }
+        let partial = target.appendingPathExtension("part")
+        #expect(try Data(contentsOf: partial) == small)
+        await card.setPhotoSize(.original)
+        _ = try await PhotoImporter.download(item, from: source, to: target, requireOriginal: false) { _, _ in }
+        #expect(try Data(contentsOf: target) == sample)
+        #expect(try Data(contentsOf: partial) == small)
+        #expect(await wire.requests == 12)
+    }
+
+    @Test func substitutedSourceAncestorCannotRedirectReads() async throws {
+        let root = try TempDir.make("ancestor")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        let dcim = root.appendingPathComponent("DCIM")
+        let album = dcim.appendingPathComponent("100_FUJI")
+        let outside = root.appendingPathComponent("external")
+        try fm.createDirectory(at: album, withIntermediateDirectories: true)
+        try sample.write(to: album.appendingPathComponent(item.name))
+        let source = FolderSource(root: dcim)
+        let photo = try #require(try await source.list(hint: .init()).first)
+        try fm.moveItem(at: album, to: outside)
+        try fm.createSymbolicLink(at: album, withDestinationURL: outside)
+        #expect(try await source.read(photo, offset: 0, length: 512) == nil)
+        let destination = root.appendingPathComponent("copy")
+        await #expect(throws: ImportError.self) { try await source.download(photo, to: destination) { _, _ in } }
+        #expect(!fm.fileExists(atPath: destination.path))
+    }
 }

@@ -37,6 +37,8 @@ public actor FujiCamera {
         /// The same problems in plain words for the app ("clarity skipped (…)", "highlight didn't stick"), in order:
         /// refusals first, then read-back differences. Empty when the write is clean.
         public var hints: [String] = []
+        /// A missing PTP container is not an acknowledgement. These properties required readback.
+        public var missingResponses: [UInt16] = []
 
         public var isClean: Bool { rejected.isEmpty && mismatched.isEmpty }
 
@@ -95,20 +97,51 @@ public actor FujiCamera {
     // Actor isolation ends at each await, but D18C is shared across the whole
     // transaction. A second operation must never retarget the first one's writes.
     private var cursorBusy = false
-    private func claimCursor() throws {
-        guard !cursorBusy else { throw CameraError.invalid("A slot operation is already in progress.") }
-        cursorBusy = true
+    // Qualification uses the immediately preceding bank read or slot readback.
+    // Any intervening cursor operation or disconnect invalidates that observation.
+    private var lastSlotRead: SlotSnapshot?
+    // Owned by the active cursor transaction, reset before each content write sequence.
+    private var missingSlotResponses: [UInt16]?
+    private var connectGeneration: UInt64 = 0
+    private struct Workflow {
+        let owner = UUID()
+        let generation: UInt64
+        let identity: (String, String, String)
+    }
+    private var workflow: Workflow?
+    private var independentOperations = 0
+
+    // Pass the reservation explicitly. Tasks spawned by log or backup callbacks
+    // must not inherit permission to operate the camera.
+    func withExclusiveWorkflow<T: Sendable>(_ body: @Sendable (UUID) async throws -> T) async throws -> T {
+        try requireAvailable()
+        guard !cursorBusy, independentOperations == 0 else { throw Self.busy }
+        let reservation = Workflow(generation: connectGeneration, identity: (model, firmware, deviceInfo.serialNumber))
+        workflow = reservation
+        lastSlotRead = nil
+        defer { workflow = nil; lastSlotRead = nil }
+        let result = try await body(reservation.owner)
+        try requireAvailable(reservation.owner)
+        return result
     }
 
-    private func confirmCursor(_ slot: Int) async throws {
-        guard let cursor = try await readProp(FujiProp.slot), cursor.intValue == slot else {
-            throw CameraError.invalid("Lost the C\(slot) edit cursor. Stopping. Check the camera against the backup.")
+    private static let busy = CameraError.invalid("A slot operation is already in progress.")
+
+    private func requireAvailable(_ token: UUID? = nil) throws {
+        guard workflow?.owner == token else { throw Self.busy }
+        if let workflow {
+            guard isConnected, workflow.generation == connectGeneration,
+                  workflow.identity == (model, firmware, deviceInfo.serialNumber) else {
+                throw CameraError.invalid("The camera or session changed during qualification.")
+            }
         }
     }
 
-    private func writeToSlot(_ slot: Int, _ id: UInt16, _ bytes: Data) async throws -> Bool {
-        try await confirmCursor(slot)
-        return try await sendProp(id, bytes)
+    private func claimCursor(_ token: UUID? = nil) throws {
+        try requireAvailable(token)
+        guard !cursorBusy else { throw Self.busy }
+        cursorBusy = true
+        lastSlotRead = nil
     }
 
     public init(transport: any PTPTransport, timing: Timing = .camera, log: @escaping @Sendable (String) -> Void = { _ in }) {
@@ -125,6 +158,7 @@ public actor FujiCamera {
     public func connect(timeout: Duration = .seconds(30), requireSlotEditing: Bool = true) async throws {
         try claimCursor()
         defer { cursorBusy = false }
+        connectGeneration += 1
         clearSession()
         try await transport.open(timeout: timeout)
         let info: PTPResult
@@ -145,7 +179,7 @@ public actor FujiCamera {
             // cursor (read only, nothing written) counts as slot editing. Only PTP refusal or a transport refusal
             // falls through; cancellation, disconnect, and timeout still propagate.
             do {
-                if try await readProp(FujiProp.slot) != nil { slotCursorAnswered = true }
+                if try await receiveProp(FujiProp.slot) != nil { slotCursorAnswered = true }
             } catch CameraError.transport {
                 // ImageCaptureCore can reject an unadvertised prop at the transport layer; treat as unsupported.
             }
@@ -157,6 +191,7 @@ public actor FujiCamera {
     }
 
     private func clearSession() {
+        lastSlotRead = nil
         deviceInfo = PTPDeviceInfo()
         properties = []
         isConnected = false
@@ -164,6 +199,10 @@ public actor FujiCamera {
     }
 
     public func disconnect() async {
+        // The nonthrowing API cannot signal busy. Leave the reserved session intact.
+        guard workflow == nil else { return }
+        independentOperations += 1
+        defer { independentOperations -= 1 }
         clearSession()
         await transport.close()
     }
@@ -172,22 +211,35 @@ public actor FujiCamera {
 
     /// GetDevicePropValue. Nil when the camera refuses or sends no data (camera.ts `readProp`).
     public func readProp(_ id: UInt16) async throws -> RawProp? {
+        try requireAvailable()
+        independentOperations += 1
+        defer { independentOperations -= 1 }
+        return try await receiveProp(id)
+    }
+
+    private func receiveProp(_ id: UInt16) async throws -> RawProp? {
         let r = try await transport.command(PTP.Op.getDevicePropValue, [UInt32(id)])
         guard r.isOK, !r.data.isEmpty else { return nil }
         return RawProp(id: id, bytes: r.data)
     }
 
-    /// SetDevicePropValue. True when the camera answered OK (camera.ts `writeProp`).
+    /// SetDevicePropValue. True only for an explicit OK. A missing response leaves state uncertain.
     @discardableResult
     public func writeProp(_ id: UInt16, _ bytes: Data) async throws -> Bool {
         try claimCursor()
         defer { cursorBusy = false }
-        return try await sendProp(id, bytes)
+        return try await sendProp(id, bytes, requiresResponse: true)
     }
 
-    private func sendProp(_ id: UInt16, _ bytes: Data) async throws -> Bool {
+    private func sendProp(_ id: UInt16, _ bytes: Data, requiresResponse: Bool = false) async throws -> Bool {
         let r = try await transport.command(PTP.Op.setDevicePropValue, [UInt32(id)], sending: bytes)
-        if r.responseMissing { log("warning: no PTP response for \(hex16(id)); assuming OK, read-back will check") }
+        if r.responseMissing {
+            if requiresResponse {
+                throw CameraError.invalid("Missing PTP response for \(hex16(id)). Check the camera state before retrying.")
+            }
+            if id == FujiProp.name || FujiProp.slotBlock.contains(id) { missingSlotResponses?.append(id) }
+            log("warning: no PTP response for \(hex16(id)). Verify by readback before claiming success.")
+        }
         return r.isOK
     }
 
@@ -203,8 +255,13 @@ public actor FujiCamera {
         guard try await sendProp(FujiProp.slot, PTPPack.u16(slot)) else {
             throw CameraError.refused("to select C\(slot)", code: PTP.Response.generalError)
         }
+        try await confirmCursor(slot)
+    }
+
+    // One D18C read per selection, after settling and before any content access.
+    private func confirmCursor(_ slot: Int) async throws {
         try await Task.sleep(for: timing.slotSettle)
-        guard let confirmed = try await readProp(FujiProp.slot)?.intValue else {
+        guard let cursor = try await receiveProp(FujiProp.slot), cursor.bytes.count == 2, let confirmed = cursor.intValue else {
             throw CameraError.invalid("Could not verify slot cursor D18C after selecting C\(slot). Nothing was written.")
         }
         guard confirmed == slot else {
@@ -216,9 +273,15 @@ public actor FujiCamera {
 
     /// Name + D18E…D1A4 of one slot (D1A5 is live state, never read as slot data).
     public func readSlot(_ slot: Int) async throws -> SlotSnapshot {
-        try claimCursor()
+        try await readSlot(slot, owner: nil)
+    }
+
+    func readSlot(_ slot: Int, owner: UUID?) async throws -> SlotSnapshot {
+        try claimCursor(owner)
         defer { cursorBusy = false }
-        return try await snapshot(slot)
+        let result = try await snapshot(slot)
+        lastSlotRead = result
+        return result
     }
 
     private func snapshot(_ slot: Int) async throws -> SlotSnapshot {
@@ -227,15 +290,14 @@ public actor FujiCamera {
     }
 
     private func readSelected(_ slot: Int) async throws -> SlotSnapshot {
-        guard let nameProp = try await readProp(FujiProp.name) else {
+        guard let nameProp = try await receiveProp(FujiProp.name) else {
             throw CameraError.invalid("Could not read C\(slot)'s name. Nothing was written.")
         }
         let name = try Self.requireSlotName(nameProp, slot: slot)
         var props: [RawProp] = []
         for id in FujiProp.slotBlock {
-            if let p = try await readProp(id) { props.append(p) }
+            if let p = try await receiveProp(id) { props.append(p) }
         }
-        try await confirmCursor(slot)
         return SlotSnapshot(slot: slot, name: name, rawProps: props)
     }
 
@@ -265,7 +327,11 @@ public actor FujiCamera {
     /// and a body with a known count (`CameraCompatibility.knownSlotCounts`) must answer for all of them: anything else
     /// is a fault, not a smaller body, and throws. Only D18C is written (the edit cursor).
     public func readExistingSlots() async throws -> [SlotSnapshot] {
-        try claimCursor()
+        try await readExistingSlots(owner: nil)
+    }
+
+    func readExistingSlots(owner: UUID?) async throws -> [SlotSnapshot] {
+        try claimCursor(owner)
         defer { cursorBusy = false }
         var out: [SlotSnapshot] = []
         var missing: [Int] = []
@@ -285,26 +351,20 @@ public actor FujiCamera {
         if let known = CameraCompatibility.knownSlotCount(model: model), out.count != known {
             throw CameraError.invalid("Could not read C\(out.count + 1)'s name (\(model) has \(known) custom slots). Nothing was written.")
         }
+        lastSlotRead = out.last
         return out
     }
 
     /// One slot, or nil when the camera refuses to select it or won't give its name.
     private func readSlotIfPresent(_ slot: Int) async throws -> SlotSnapshot? {
         guard try await sendProp(FujiProp.slot, PTPPack.u16(slot)) else { return nil }
-        try await Task.sleep(for: timing.slotSettle)
-        guard let confirmed = try await readProp(FujiProp.slot)?.intValue else {
-            throw CameraError.invalid("Could not verify slot cursor D18C after selecting C\(slot). Nothing was written.")
-        }
-        guard confirmed == slot else {
-            throw CameraError.refused("to select C\(slot) (camera stayed on C\(confirmed))", code: PTP.Response.generalError)
-        }
-        guard let nameProp = try await readProp(FujiProp.name) else { return nil }
+        try await confirmCursor(slot)
+        guard let nameProp = try await receiveProp(FujiProp.name) else { return nil }
         let name = try Self.requireSlotName(nameProp, slot: slot)
         var props: [RawProp] = []
         for id in FujiProp.slotBlock {
-            if let p = try await readProp(id) { props.append(p) }
+            if let p = try await receiveProp(id) { props.append(p) }
         }
-        try await confirmCursor(slot)
         return SlotSnapshot(slot: slot, name: name, rawProps: props)
     }
 
@@ -322,6 +382,7 @@ public actor FujiCamera {
     /// Write a recipe into a slot with the camera-safe name (`recipe.slotName`).
     @discardableResult
     public func writeSlot(_ slot: Int, recipe: Recipe, base: [RawProp]? = nil, verify: Bool = true, allowDRStepDown: Bool = true) async throws -> WriteReport {
+        try requireAvailable()
         try recipe.validate(for: model)
         return try await writeSlot(slot, name: recipe.slotName, values: PresetValues(recipe: recipe), base: base, verify: verify, allowDRStepDown: allowDRStepDown)
     }
@@ -343,15 +404,50 @@ public actor FujiCamera {
                                    keepDrPriority: keepDrPriority, allowDRStepDown: allowDRStepDown)
     }
 
-    // Compare the actual destination against the durable backup at the last
-    // possible moment, including changes made between per-slot callbacks.
-    package func writeChecked(_ before: SlotSnapshot, recipe: Recipe) async throws -> WriteReport {
-        try claimCursor()
+    // The published qualification sequence has no second property scan between
+    // the snapshot and the next write. Reject stale input from this actor here.
+    // Independent edits and restores still reread the destination on the wire.
+    private func requireQualificationRead(_ expected: SlotSnapshot) throws {
+        guard isConnected, lastSlotRead == expected, expected.isComplete(for: model) else {
+            throw CameraError.invalid("Qualification needs a fresh, complete target slot read.")
+        }
+    }
+
+    func writeQualification(_ before: SlotSnapshot, recipe: Recipe, owner: UUID) async throws -> WriteReport {
+        try requireAvailable(owner)
+        try requireQualificationRead(before)
+        try before.requireLosslessRestore(for: model)
+        try claimCursor(owner)
         defer { cursorBusy = false }
         try recipe.validate(for: model)
-        guard before.isComplete(for: model) else { throw CameraError.invalid("Incomplete safety backup.") }
-        return try await applySlot(before.slot, name: recipe.slotName, values: .init(recipe: recipe),
-                                   base: before.rawProps, checking: before)
+        return try await applySlot(before.slot, name: recipe.slotName, values: .init(recipe: recipe), base: before.rawProps)
+    }
+
+    func restoreQualification(_ saved: SlotSnapshot, checking expected: SlotSnapshot, owner: UUID) async throws -> [WriteReport] {
+        try requireAvailable(owner)
+        guard saved.slot == expected.slot else { throw CameraError.invalid("Unexpected qualification target.") }
+        try requireQualificationRead(expected)
+        try expected.requireLosslessRestore(for: model)
+        return try await restore([saved], checking: nil, owner: owner)
+    }
+
+    // Compare the actual destination against the durable backup at the last
+    // possible moment, including changes made between per-slot callbacks.
+    package func writeChecked(_ before: SlotSnapshot, recipe: Recipe, allowDRStepDown: Bool = true) async throws -> WriteReport {
+        try requireAvailable()
+        try recipe.validate(for: model)
+        return try await writeChecked(before, name: recipe.slotName, values: .init(recipe: recipe), allowDRStepDown: allowDRStepDown)
+    }
+
+    func writeChecked(_ before: SlotSnapshot, name: String, values: PresetValues, allowDRStepDown: Bool = true) async throws -> WriteReport {
+        try claimCursor()
+        defer { cursorBusy = false }
+        try before.requireLosslessRestore(for: model)
+        guard name.utf16.count < 255, !name.utf8.contains(0) else {
+            throw CameraError.invalid("Incomplete safety backup or invalid slot name.")
+        }
+        return try await applySlot(before.slot, name: name, values: values, base: before.rawProps,
+                                   allowDRStepDown: allowDRStepDown, checking: before)
     }
 
     private func applySlot(
@@ -367,8 +463,10 @@ public actor FujiCamera {
         if let before, try await readSelected(slot) != before {
             throw CameraError.invalid("C\(slot) changed after the backup. Review the camera before retrying.")
         }
+        missingSlotResponses = []
+        defer { missingSlotResponses = nil }
         // Name first: FilmKit (X100VI) and AlPeFe do this; AlPeFe saw corrupted names otherwise.
-        guard try await writeToSlot(slot, FujiProp.name, PTPPack.string(name)) else {
+        guard try await sendProp(FujiProp.name, PTPPack.string(name)) else {
             throw CameraError.refused("the name for C\(slot)", code: PTP.Response.generalError)
         }
         var rejected: [String] = []
@@ -376,7 +474,7 @@ public actor FujiCamera {
         var written: [PropWrite] = []
         for p in props {
             try await Task.sleep(for: timing.writeGap)
-            if try await writeToSlot(slot, p.propID, p.bytes) {
+            if try await sendProp(p.propID, p.bytes) {
                 written.append(p)
                 continue
             }
@@ -389,7 +487,7 @@ public actor FujiCamera {
                 let want = b.count >= 2 ? Int(LE.u16(b, 0)) : 0
                 var ok = 0
                 for v in [200, 100] where v < want {
-                    if try await writeToSlot(slot, FujiProp.dynamicRange, PTPPack.u16(v)) { ok = v; break }
+                    if try await sendProp(FujiProp.dynamicRange, PTPPack.u16(v)) { ok = v; break }
                 }
                 if ok != 0 {
                     written.append(PropWrite(propID: FujiProp.dynamicRange, bytes: PTPPack.u16(ok)))
@@ -403,10 +501,16 @@ public actor FujiCamera {
         }
 
         if keepDrPriority, let drp = baseProps.first(where: { $0.id == FujiProp.dRangePriority }), drp.bytes.hexString != "0000" {
-            if try await writeToSlot(slot, FujiProp.dRangePriority, drp.bytes) {
+            if try await sendProp(FujiProp.dRangePriority, drp.bytes) {
                 // The slot's own value replaces the temporary Off, so the read-back below checks what the slot should hold.
                 let own = PropWrite(propID: FujiProp.dRangePriority, bytes: drp.bytes)
                 if let i = written.firstIndex(where: { $0.propID == FujiProp.dRangePriority }) { written[i] = own } else { written.append(own) }
+                // On bodies that mask D190 under priority, DR100 was only the temporary write.
+                if let savedDR = baseProps.first(where: { $0.id == FujiProp.dynamicRange })?.bytes,
+                   savedDR == PTPPack.u16(0xffff),
+                   let i = written.firstIndex(where: { $0.propID == FujiProp.dynamicRange }) {
+                    written[i] = PropWrite(propID: FujiProp.dynamicRange, bytes: savedDR)
+                }
             } else {
                 rejected.append("\(hex16(FujiProp.dRangePriority))=\(drp.bytes.hexString) (the slot's own D-Range Priority)")
                 hints.append("D-Range Priority could not be put back")
@@ -414,9 +518,9 @@ public actor FujiCamera {
         }
 
         var mismatched: [String] = []
-        if verify {
+        if verify || missingSlotResponses?.isEmpty == false {
             for p in written {
-                guard let rb = try await readProp(p.propID) else {
+                guard let rb = try await receiveProp(p.propID) else {
                     mismatched.append("\(hex16(p.propID)) could not be read back")
                     hints.append("\(FujiProp.label(p.propID)) could not be verified")
                     continue
@@ -426,7 +530,7 @@ public actor FujiCamera {
                     hints.append("\(FujiProp.label(p.propID)) didn't stick (camera kept a different value)")
                 }
             }
-            if let rbName = try await readProp(FujiProp.name) {
+            if let rbName = try await receiveProp(FujiProp.name) {
                 let got = Self.slotName(rbName)
                 if got != name {
                     let shown = got ?? rbName.bytes.hexString
@@ -438,9 +542,9 @@ public actor FujiCamera {
                 hints.append("name could not be verified")
             }
         }
-        try await confirmCursor(slot)
         let report = WriteReport(
-            slot: slot, name: name, written: written, attempted: props.count, rejected: rejected, mismatched: mismatched, hints: hints)
+            slot: slot, name: name, written: written, attempted: props.count, rejected: rejected, mismatched: mismatched, hints: hints,
+            missingResponses: missingSlotResponses ?? [])
         log(report.line)
         return report
     }
@@ -450,20 +554,31 @@ public actor FujiCamera {
     /// as read back).
     @discardableResult
     public func renameSlot(_ slot: Int, to name: String) async throws -> (old: String, now: String) {
+        try await renameSlot(slot, to: name, checking: nil)
+    }
+
+    package func renameSlot(_ slot: Int, to name: String, checking before: SlotSnapshot?) async throws -> (old: String, now: String) {
         try claimCursor()
         defer { cursorBusy = false }
         guard !name.isEmpty, name.utf8.count <= 25, name.utf8.allSatisfy({ (32...126).contains($0) }) else {
             throw CameraError.invalid("slot name must be 1–25 plain ASCII characters")
         }
         try await moveCursor(slot)
-        guard let old = try await readProp(FujiProp.name).flatMap(Self.slotName) else {
+        let old: String
+        if let before {
+            guard before.slot == slot, before.isComplete(for: model), try await readSelected(slot) == before else {
+                throw CameraError.invalid("C\(slot) changed after the backup. Review the camera before retrying.")
+            }
+            old = before.name
+        } else if let previous = try await receiveProp(FujiProp.name).flatMap(Self.slotName) {
+            old = previous
+        } else {
             throw CameraError.invalid("Could not read the previous name for C\(slot).")
         }
-        guard try await writeToSlot(slot, FujiProp.name, PTPPack.string(name)) else {
+        guard try await sendProp(FujiProp.name, PTPPack.string(name)) else {
             throw CameraError.refused("the name for C\(slot)", code: PTP.Response.generalError)
         }
-        try await confirmCursor(slot)
-        guard let now = try await readProp(FujiProp.name).flatMap(Self.slotName), now == name else {
+        guard let now = try await receiveProp(FujiProp.name).flatMap(Self.slotName), now == name else {
             throw CameraError.invalid("Could not verify the new name for C\(slot).")
         }
         log("C\(slot) name \"\(old)\" → \"\(now)\"")
@@ -478,28 +593,36 @@ public actor FujiCamera {
     }
 
     package func restore(_ slots: [SlotSnapshot], checking fresh: [SlotSnapshot]?) async throws -> [WriteReport] {
-        try claimCursor()
+        try await restore(slots, checking: fresh, owner: nil)
+    }
+
+    private func restore(_ slots: [SlotSnapshot], checking fresh: [SlotSnapshot]?, owner: UUID?) async throws -> [WriteReport] {
+        try claimCursor(owner)
         defer { cursorBusy = false }
         try SlotBackup.validateTargets(slots.map(\.slot), protected: [])
         if let fresh {
             try SlotBackup.validateTargets(fresh.map(\.slot), protected: [])
-            guard slots.allSatisfy({ target in
-                fresh.contains { $0.slot == target.slot && $0.isComplete(for: model) }
-            }) else { throw CameraError.invalid("Incomplete safety backup.") }
+            for target in slots {
+                guard let current = fresh.first(where: { $0.slot == target.slot }) else {
+                    throw CameraError.invalid("Incomplete safety backup.")
+                }
+                try current.requireLosslessRestore(for: model)
+            }
         }
-        guard slots.allSatisfy({ $0.isComplete(for: model) && $0.values.isEncodable }) else {
-            throw CameraError.invalid("Incomplete or malformed slot backup. Nothing was written.")
-        }
+        for slot in slots { try slot.requireLosslessRestore(for: model) }
         var reports: [WriteReport] = []
         for s in slots {
             let props = s.rawProps
             var report = try await applySlot(s.slot, name: s.name, values: PresetValues(props: props), base: props, keepDrPriority: true,
                                              checking: fresh?.first(where: { $0.slot == s.slot }))
+            // Hidden-value recovery can send more writes after applySlot returns.
+            missingSlotResponses = []
+            defer { missingSlotResponses = nil }
             if s.values.isMonochrome {
                 try await restoreHiddenColor(s, report: &report)
             }
             for p in props {
-                guard let got = try await readProp(p.id) else {
+                guard let got = try await receiveProp(p.id) else {
                     report.mismatched.append("\(hex16(p.id)) could not be read back after recovery")
                     report.hints.append("\(FujiProp.label(p.id)) could not be verified after recovery")
                     continue
@@ -514,9 +637,8 @@ public actor FujiCamera {
                     report.hints.append("\(FujiProp.label(p.id)) was not fully restored")
                 }
             }
-            try await confirmCursor(s.slot)
+            report.missingResponses += missingSlotResponses ?? []
             log("recovery: " + report.line)
-            try await confirmCursor(s.slot)
             reports.append(report)
         }
         return reports
@@ -528,7 +650,7 @@ public actor FujiCamera {
     private func restoreHiddenColor(_ slot: SlotSnapshot, report: inout WriteReport) async throws {
         let saved = Dictionary(slot.rawProps.map { ($0.id, $0.bytes) }, uniquingKeysWith: { _, last in last })
         for id in [FujiProp.colorChrome, FujiProp.colorChromeFxBlue, FujiProp.wbShiftR, FujiProp.wbShiftB, FujiProp.color] {
-            guard let bytes = saved[id], try await readProp(id)?.bytes != bytes else { continue }
+            guard let bytes = saved[id], try await receiveProp(id)?.bytes != bytes else { continue }
             if id == FujiProp.color {
                 guard let originalSim = saved[FujiProp.filmSimulation] else {
                     report.mismatched.append("saved film simulation missing; hidden color was not restored")
@@ -543,7 +665,7 @@ public actor FujiCamera {
                         _ = try await restoreRaw(PropWrite(propID: id, bytes: bytes), report: &report)
                     }
                 } catch {
-                    _ = try? await writeToSlot(report.slot, FujiProp.filmSimulation, originalSim)
+                    _ = try? await sendProp(FujiProp.filmSimulation, originalSim)
                     throw error
                 }
                 _ = try await restoreRaw(PropWrite(propID: FujiProp.filmSimulation, bytes: originalSim), report: &report)
@@ -560,7 +682,7 @@ public actor FujiCamera {
     private func restoreMonoTint(_ p: PropWrite, slot: SlotSnapshot, report: inout WriteReport) async throws -> Bool {
         report.attempted += 1
         try await Task.sleep(for: timing.writeGap)
-        if try await writeToSlot(report.slot, p.propID, p.bytes), try await readProp(p.propID)?.bytes == p.bytes {
+        if try await sendProp(p.propID, p.bytes), try await receiveProp(p.propID)?.bytes == p.bytes {
             report.written.append(p)
             return true
         }
@@ -573,7 +695,7 @@ public actor FujiCamera {
                 restored = try await restoreRaw(p, report: &report)
             }
         } catch {
-            _ = try? await writeToSlot(report.slot, FujiProp.filmSimulation, originalSim)
+            _ = try? await sendProp(FujiProp.filmSimulation, originalSim)
             throw error
         }
         let back = try await restoreRaw(PropWrite(propID: FujiProp.filmSimulation, bytes: originalSim), report: &report)
@@ -587,7 +709,7 @@ public actor FujiCamera {
     private func restoreHiddenKelvin(_ p: PropWrite, slot: SlotSnapshot, report: inout WriteReport) async throws -> Bool {
         report.attempted += 1
         try await Task.sleep(for: timing.writeGap)
-        if try await writeToSlot(report.slot, p.propID, p.bytes), try await readProp(p.propID)?.bytes == p.bytes {
+        if try await sendProp(p.propID, p.bytes), try await receiveProp(p.propID)?.bytes == p.bytes {
             report.written.append(p)
             return true
         }
@@ -600,7 +722,7 @@ public actor FujiCamera {
                 restored = try await restoreRaw(p, report: &report)
             }
         } catch {
-            _ = try? await writeToSlot(report.slot, FujiProp.whiteBalance, originalWB)
+            _ = try? await sendProp(FujiProp.whiteBalance, originalWB)
             throw error
         }
         let back = try await restoreRaw(PropWrite(propID: FujiProp.whiteBalance, bytes: originalWB), report: &report)
@@ -610,13 +732,13 @@ public actor FujiCamera {
     private func restoreRaw(_ p: PropWrite, report: inout WriteReport) async throws -> Bool {
         report.attempted += 1
         try await Task.sleep(for: timing.writeGap)
-        guard try await writeToSlot(report.slot, p.propID, p.bytes) else {
+        guard try await sendProp(p.propID, p.bytes) else {
             report.rejected.append("\(hex16(p.propID)) recovery refused")
             report.hints.append("\(FujiProp.label(p.propID)) could not be restored")
             return false
         }
         report.written.append(p)
-        guard try await readProp(p.propID)?.bytes == p.bytes else {
+        guard try await receiveProp(p.propID)?.bytes == p.bytes else {
             report.mismatched.append("\(hex16(p.propID)) recovery could not be verified")
             report.hints.append("\(FujiProp.label(p.propID)) could not be verified after recovery")
             return false
@@ -630,6 +752,9 @@ public actor FujiCamera {
 
     /// Download the settings backup: object handle 0, format 0x5000 (libfuji fuji_usb.c:173-241).
     public func getSettingsFile() async throws -> Data {
+        try requireAvailable()
+        independentOperations += 1
+        defer { independentOperations -= 1 }
         let info = try await transport.command(PTP.Op.getObjectInfo, [0])
         guard info.isOK else { throw CameraError.refused("GetObjectInfo(0)", code: info.code) }
         let obj = try await transport.command(PTP.Op.getObject, [0], timeout: .seconds(60))
@@ -653,7 +778,7 @@ public actor FujiCamera {
         let header = SettingsFileHeader(file)
         guard header.magicOK else { throw CameraError.invalid("Not a FUJIFILMX-BACKUP file") }
         guard header.lengthConsistent, header.payloadStart >= 0xA8, header.payloadLength > 0,
-              !header.model.isEmpty, !header.serial.isEmpty else {
+              BackupIdentity(model: header.model, serial: header.serial).hasCameraIdentity else {
             throw CameraError.invalid("Missing camera identity or invalid settings payload bounds.")
         }
         return header
@@ -689,6 +814,9 @@ public actor FujiCamera {
     /// the slot cursor (D18C) doesn't move. A refusal is collected with its response code; a transport error on one
     /// code (ImageCaptureCore refusing an unadvertised prop) is collected too. A timeout or an unplug still throws.
     public func readLive(_ codes: [UInt16]) async throws -> LiveReadResult {
+        try requireAvailable()
+        independentOperations += 1
+        defer { independentOperations -= 1 }
         var seen = Set<UInt16>()
         var result = LiveReadResult(order: codes.filter { seen.insert($0).inserted })
         for c in result.order {
@@ -706,6 +834,9 @@ public actor FujiCamera {
     /// steps). Only `LiveLook.writableCodes` are accepted; anything else throws before a single command goes out.
     /// DR refused (ISO below the DR's floor) steps down 400 → 200 → 100, as `writeSlot` does.
     public func writeLive(_ writes: [PropWrite]) async throws -> LiveWriteReport {
+        try requireAvailable()
+        independentOperations += 1
+        defer { independentOperations -= 1 }
         let foreign = writes.filter { !LiveLook.writableCodes.contains($0.propID) }
         guard foreign.isEmpty else {
             throw CameraError.invalid("not a live look code, refusing to write: " + foreign.map { LiveHex.code($0.propID) }.joined(separator: " "))

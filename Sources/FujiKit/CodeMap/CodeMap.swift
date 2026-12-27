@@ -288,16 +288,22 @@ public enum CodeMap {
         }
         let baseRecipe = first.recipe
         let model = await cam.model
-        guard model.isEmpty || model == codes.model else {
+        guard model == FujiSettingsFile.model, model == codes.model else {
             throw CameraError.invalid("map-codes knows the \(codes.model)'s settings file; this camera is a \(model). Nothing was written.")
         }
         let rawFirmware = await cam.firmware
+        // The rehearsal label describes the report. It grants no extra write access.
+        try CameraCompatibility.requireUSBWrite(model: model, firmware: rawFirmware)
         let firmware = BLESlotWriter.normalizeFirmware(rawFirmware) ?? rawFirmware
         var lines: [String] = []
         func say(_ s: String) { lines.append(s); log(s) }
 
         // 1. Backups, before anything is written.
         let slotsBackup = try await cam.backup()
+        guard slotsBackup.hasCameraIdentity, let original = slotsBackup.slots.first(where: { $0.slot == slot }),
+              original.isComplete(for: model) else {
+            throw CameraError.invalid("A restorable backup of C\(slot) is required. Nothing was written.")
+        }
         let slotsPath = try save.slots(slotsBackup)
         say("backed up C1–C7 → \(slotsPath)")
         let b0Data = try await cam.getSettingsFile()
@@ -308,9 +314,6 @@ public enum CodeMap {
             b0 = try FujiSettingsFile(b0Data)
         } catch {
             throw CameraError.invalid("the camera's settings file isn't the fw 1.10 layout map-codes reads (\(error)). Nothing was written.")
-        }
-        guard let original = slotsBackup.slots.first(where: { $0.slot == slot }) else {
-            throw CameraError.invalid("the backup has no C\(slot). Nothing was written.")
         }
         say("C\(slot) now: \(original.line)")
         say("If this stops before the end (Ctrl-C, unplugged): fuji restore \(slotsPath) --slot \(slot) puts C\(slot) back.")
@@ -340,6 +343,11 @@ public enum CodeMap {
                     recipe.wbShiftB = pick.b
                 }
                 say("[\(i + 1)/\(probes.count)] \(p.title)")
+                // Before borrowing the slot, detect changes during either backup. Do not enter
+                // recovery on preflight failure; this session has not touched the newer look.
+                if !wrote, try await cam.readSlot(slot) != original {
+                    throw CameraError.invalid("C\(slot) changed during the backup. Nothing was written.")
+                }
                 wrote = true
                 let rep = try await cam.writeSlot(slot, name: probeName, values: PresetValues(recipe: recipe), base: original.rawProps)
                 guard rep.written.contains(where: { $0.propID == p.field.prop }) else {
@@ -395,6 +403,7 @@ public enum CodeMap {
                     + (rep.isClean ? "" : " · write notes: \(rep.line)"))
             }
         } catch {
+            guard wrote else { throw error }
             aborted = "stopped by an error: \(error)"
             say("  STOP: \(aborted ?? "")")
         }
@@ -415,7 +424,7 @@ public enum CodeMap {
         }
         let d = ContinuousClock.now - t0
         return Report(
-            model: model.isEmpty ? codes.model : model, firmware: firmware, settingsSize: b0Data.count, slot: slot,
+            model: model, firmware: firmware, settingsSize: b0Data.count, slot: slot,
             at: ISO8601DateFormatter().string(from: now), rehearsal: rehearsal,
             backups: Backups(slots: slotsPath, settings: settingsPath, after: afterPath), controls: controls, codes: found,
             skipped: skipped, aborted: aborted, restore: restore, seconds: Int(d.components.seconds), lines: lines)

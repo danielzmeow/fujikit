@@ -206,15 +206,16 @@ struct SlotEditRunTests {
         }
     }
 
-    @Test("A slot holding something a recipe can't express is refused, unless the change is that very setting")
+    @Test("A guarded edit cannot replace DR Auto even when explicitly changing dynamic range")
     func inexpressible() async throws {
         let (fake, cam) = try await camera { $0.slots[1]?[FujiProp.dynamicRange] = PTPPack.u16(0xFFFF) }
         let m = await refusal(cam, ["white_balance=Auto"])
         #expect(m.contains("a recipe can't express (dynamic range Auto/Unknown)"), "\(m)")
         #expect(await valueWrites(fake).isEmpty)
-        let out = try await SlotEdit.run(cam, slot: 1, changes: try SlotEdit.parse(["dynamic_range=DR200"]), keepBackup: BackupSink().keep)
-        #expect(out.ok)
-        #expect(out.changes == [.init(field: "dynamic_range", before: "Auto/Unknown", after: "DR200")])
+        let sink = BackupSink()
+        #expect(await refusal(cam, ["dynamic_range=DR200"], sink: sink).contains("DR Auto"))
+        #expect(sink.count == 0)
+        #expect(await valueWrites(fake).isEmpty)
 
         // An off-table noise reduction would be rewritten as 0: refused as a change nobody asked for.
         let (_, cam2) = try await camera { $0.slots[1]?[FujiProp.highISONR] = PTPPack.u16(0x1234) }

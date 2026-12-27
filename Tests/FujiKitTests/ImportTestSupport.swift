@@ -70,6 +70,7 @@ final class ScriptedSource: PhotoSource, @unchecked Sendable {
     let route: ImportRoute
     var items: [ImportItem]
     var bodies: [String: Data]
+    var readError: ImportError?
     private let lock = NSLock()
     private var _reads: [(String, Int, Int)] = []
 
@@ -85,6 +86,7 @@ final class ScriptedSource: PhotoSource, @unchecked Sendable {
     func thumbnail(for item: ImportItem) async throws -> Data? { nil }
     func read(_ item: ImportItem, offset: Int, length: Int) async throws -> Data? {
         lock.withLock { _reads.append((item.id, offset, length)) }
+        if let readError { throw readError }
         guard let d = bodies[item.id], offset < d.count else { return nil }
         return d.subdata(in: offset..<min(offset + length, d.count))
     }

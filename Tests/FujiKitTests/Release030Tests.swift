@@ -107,7 +107,7 @@ struct Release030Tests {
         await transport.close()
     }
 
-    @Test("PhotoImporter.importItems imports only selected items without re-listing, and ImportLibrary.reconcile unblocks deleted files")
+    @Test("PhotoImporter.importItems imports only selected items without re-listing, and stale records no longer block recovery")
     func selectiveImportAndManifestReconcile() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fujikit-030-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -130,16 +130,19 @@ struct Release030Tests {
         // Deleting the imported file leaves a stale manifest entry until reconcile() prunes it.
         let fileURL = lib.folder(for: "2026-12-24").appendingPathComponent("DSCF0002.JPG")
         try FileManager.default.removeItem(at: fileURL)
-        let blocked = try await PhotoImporter.importItems([item2], from: src, into: lib, options: opts)
-        #expect(blocked.saved.isEmpty && blocked.plan.already == 1)
+        // Recover into an unused name immediately. The missing file's old receipt
+        // remains available to the caller until explicit reconciliation.
+        let recovered = try await PhotoImporter.importItems([item2], from: src, into: lib, options: opts)
+        #expect(recovered.saved.map(\.file) == ["DSCF0002_2.JPG"])
+        #expect(recovered.plan.already == 0)
 
         let pruned = try await lib.reconcileAll()
         #expect(pruned == 1)
         let reimported = try await PhotoImporter.importItems([item2], from: src, into: lib, options: opts)
-        #expect(reimported.saved.map(\.file) == ["DSCF0002.JPG"])
+        #expect(reimported.saved.isEmpty && reimported.plan.already == 1)
 
         // Explicit removeEntry removes a single record cleanly.
-        let removed = try await lib.removeEntry(file: "DSCF0002.JPG", day: "2026-12-24")
+        let removed = try await lib.removeEntry(file: "DSCF0002_2.JPG", day: "2026-12-24")
         #expect(removed)
         #expect(try await lib.manifest(for: "2026-12-24").files.isEmpty)
     }

@@ -298,11 +298,11 @@ struct ImportLibraryTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let dest = dir.appendingPathComponent("x.bin")
         do {
-            let p = try PartialFile(destination: dest, expected: 5000)
+            let p = try PartialFile(destination: dest, expected: 5000, identity: ["test", "ptp:1", "original"])
             try p.append(Data(repeating: 1, count: 1300))
             p.close()
         }
-        let again = try PartialFile(destination: dest, expected: 5000)
+        let again = try PartialFile(destination: dest, expected: 5000, identity: ["test", "ptp:1", "original"])
         #expect(again.resumedAt == 1024)
         try again.append(Data(repeating: 2, count: 3976))
         try again.finish()

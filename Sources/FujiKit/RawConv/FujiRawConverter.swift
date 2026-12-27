@@ -76,7 +76,7 @@ public enum RenderedImageKind: String, Codable, Sendable {
     }
 }
 
-/// Fujifilm RAF header facts we check before uploading (magic, model). Read from the first 64 bytes.
+/// RAF identification and structural checks before upload.
 public enum RAFHeader {
     public static let magic = Data("FUJIFILMCCD-RAW".utf8)
 
@@ -90,7 +90,22 @@ public enum RAFHeader {
     /// The simulated camera creates a header followed by zero filler, with no sensor image.
     /// Keep those fixtures off physical devices even if someone moves or renames a sample.
     static func hasPayload(_ data: Data) -> Bool {
-        data.count <= Int(UInt32.max) && data.dropFirst(0x3C).contains { $0 != 0 }
+        // As in browser/src/raw-image.ts, require the three big-endian section
+        // descriptors (preview, metadata, sensor data) to fit in the source.
+        // This rejects filler and truncation. It cannot authenticate a photograph.
+        guard data.count >= 108, data.count <= Int(UInt32.max), data.prefix(16) == magic + Data([32]) else { return false }
+        let header = Array(data.prefix(108))
+        func field(_ offset: Int) -> Int {
+            header[offset ..< offset + 4].reduce(0) { ($0 << 8) | Int($1) }
+        }
+        var next = 108
+        for index in [84, 92, 100] {
+            let offset = field(index), size = field(index + 4)
+            guard offset >= next, size >= 4, offset <= data.count, size <= data.count - offset else { return false }
+            if index == 84, !data.dropFirst(offset).starts(with: [0xff, 0xd8]) { return false }
+            next = offset + size
+        }
+        return true
     }
 
     /// The RAF's embedded JPEG (offset/length big-endian u32 at 0x54/0x58). Used by the rehearsal fake only.
@@ -235,6 +250,10 @@ public actor FujiRawConverter {
         public var totalMs: Double
         /// Handles that were already listed before the trigger (logged; never downloaded or deleted).
         public var staleHandles: [UInt32]
+
+        /// The image was retrieved, but the camera did not confirm removal of its temporary object.
+        /// Preserve the result, inspect the camera and reconnect before any further operation.
+        public let cleanupUnconfirmed: Bool
     }
 
     public let transport: any PTPTransport
@@ -245,7 +264,18 @@ public actor FujiRawConverter {
     public private(set) var rafModel: String?
     private var session: UInt64 = 0
     private var confirmedRawMode = false
+    // Sticky for a shared lease. The session must retire even when
+    // the app consumes a result or catches an error before returning to its owner.
+    private(set) var hadUncertainOutcome = false
+    private var lastProfileRefusal: RawConvError?
     private var busy = false
+
+    /// Do not infer retry safety from display text or from the response code
+    /// alone. Only the converter knows if the refusal preceded the trigger.
+    package func safelyRejectedProfile(_ error: any Error) -> Bool {
+        guard let lastProfileRefusal, confirmedRawMode, !hadUncertainOutcome else { return false }
+        return (error as? RawConvError) == lastProfileRefusal
+    }
 
     public init(transport: any PTPTransport, timing: Timing = .camera, log: @escaping @Sendable (String) -> Void = { _ in }) {
         self.transport = transport
@@ -259,6 +289,9 @@ public actor FujiRawConverter {
     /// USB RAW CONV./BACKUP RESTORE (D16E = 6). Missing RAW-conversion codes in DeviceInfo are reported, not fatal.
     @discardableResult
     public func connect(timeout: Duration = .seconds(30)) async throws -> CameraInfo {
+        guard !hadUncertainOutcome else {
+            throw CameraError.disconnected("Uncertain RAW result. Close the session and inspect the camera before starting a fresh session.")
+        }
         guard !busy else { throw CameraError.invalid("A RAW conversion or upload is already in progress.") }
         busy = true
         defer { busy = false }
@@ -299,8 +332,9 @@ public actor FujiRawConverter {
         var identity: [String: String] = [:]
         for id in [FujiProp.tetherCondition, FujiProp.compatibilityCode] {
             guard session == opening else { throw CancellationError() }
-            if let r = try? await transport.command(PTP.Op.getDevicePropValue, [UInt32(id)], timeout: timing.commandTimeout),
-               r.isOK, !r.data.isEmpty {
+            let r = try await transport.command(PTP.Op.getDevicePropValue, [UInt32(id)], timeout: timing.commandTimeout)
+            guard r.code != PTP.Response.sessionNotOpen else { throw CameraError.disconnected("USB session ended.") }
+            if r.isOK, !r.responseMissing, !r.data.isEmpty {
                 identity[String(format: "%04X", id)] = RawProp(id: id, bytes: r.data).stringValue ?? r.data.hexString
             }
         }
@@ -327,6 +361,9 @@ public actor FujiRawConverter {
         session &+= 1
         invalidateUpload()
         await transport.close()
+        // Wrapper close() is deliberately a no-op. Its owner must retire the
+        // entire lease, even when a client explicitly calls disconnect().
+        if !(transport is any USBTransportWrapper) { hadUncertainOutcome = false }
     }
 
     // After an ambiguous transfer a late result could be attributed to a different RAF.
@@ -335,6 +372,20 @@ public actor FujiRawConverter {
         confirmedRawMode = false
         baseProfile = nil
         rafModel = nil
+    }
+
+    private func uncertainTransfer() {
+        hadUncertainOutcome = true
+        invalidateUpload()
+    }
+
+    private func confirmMode() async throws {
+        let reply = try await checked("checking USB mode (D16E)", retryBusyRead: true) {
+            try await transport.command(PTP.Op.getDevicePropValue, [UInt32(FujiProp.usbMode)], timeout: timing.commandTimeout)
+        }
+        guard reply.isOK, !reply.responseMissing, reply.data == PTPPack.u16(6) else {
+            throw CameraError.needsUSBMode("Cannot reconfirm RAW mode. Stop and reconnect.")
+        }
     }
 
     // MARK: RAF upload
@@ -356,33 +407,46 @@ public actor FujiRawConverter {
         return d
     }
 
+    // Changing the selection immediately revokes the previous shot, including when
+    // reading the new file fails. A competing request must not disturb an active render.
+    private func beginSelection() throws {
+        guard !busy else { throw CameraError.invalid("A RAW conversion or upload is already in progress.") }
+        baseProfile = nil
+        rafModel = nil
+        try Task.checkCancellation()
+    }
+
     public func loadRaf(url: URL) async throws -> LoadResult {
+        try beginSelection()
         let t = ContinuousClock.now
         let data = try Data(contentsOf: url)
         let readMs = Self.ms(since: t)
-        var r = try await loadRaf(data: data)
+        var r = try await upload(data: data)
         r.steps.insert(Step(name: "read file", ms: readMs, bytes: data.count), at: 0)
         return r
     }
 
     /// Upload a RAF (900C + 900D) and read the base profile. Call once per photo; then `render` as many looks as you like.
     public func loadRaf(data: Data) async throws -> LoadResult {
-        guard !busy else { throw CameraError.invalid("A RAW conversion or upload is already in progress.") }
+        try beginSelection()
+        return try await upload(data: data)
+    }
+
+    private func upload(data: Data) async throws -> LoadResult {
         busy = true
         defer { busy = false }
         guard confirmedRawMode else { throw CameraError.needsUSBMode("Connect in USB RAW CONV./BACKUP RESTORE before uploading a RAF.") }
         guard let model = RAFHeader.model(data), !model.isEmpty else { throw RawConvError.notRAF("no FUJIFILMCCD-RAW header") }
-        if transport.requiresRAFPayload, !RAFHeader.hasPayload(data) {
-            throw RawConvError.notRAF("Synthetic, empty or oversized RAF. Nothing was uploaded.")
+        if data.count > Int(UInt32.max) || (transport.requiresRAFPayload && !RAFHeader.hasPayload(data)) {
+            throw RawConvError.notRAF("Missing, overlapping or truncated RAF sections. Use an original camera file. Synthetic fixtures require a SimulatedRAWTransport. Nothing was uploaded.")
         }
         let cam = deviceInfo.model
         if cam.uppercased() != model.uppercased() {
             throw RawConvError.wrongModel(raf: model, camera: cam)
         }
-        baseProfile = nil
-        rafModel = nil
         var steps: [Step] = []
-        defer { if baseProfile == nil { invalidateUpload() } }
+        defer { if baseProfile == nil { uncertainTransfer() } }
+        try await confirmMode()
 
         var t = ContinuousClock.now
         let r1 = try await checked("SendObjectInfo (900C)") {
@@ -413,9 +477,14 @@ public actor FujiRawConverter {
         guard !busy else { throw CameraError.invalid("A RAW conversion or upload is already in progress.") }
         busy = true
         defer { busy = false }
-        let p = try await readProfile()
-        if baseProfile == nil { baseProfile = p }
-        return p
+        do {
+            let p = try await readProfile()
+            if baseProfile == nil { baseProfile = p }
+            return p
+        } catch {
+            uncertainTransfer()
+            throw error
+        }
     }
 
     private func readProfile() async throws -> D185Profile {
@@ -462,10 +531,20 @@ public actor FujiRawConverter {
         guard !busy else { throw CameraError.invalid("A RAW conversion or upload is already in progress.") }
         busy = true
         defer { busy = false }
+        lastProfileRefusal = nil
         guard let base = baseProfile else { throw RawConvError.noRafLoaded }
         guard profile.bytes.count == base.bytes.count else {
             throw RawConvError.profileSizeChanged(expected: base.bytes.count, got: profile.bytes.count)
         }
+        // Parameter zero is in the reserved IOP string area. Equal total lengths
+        // alone cannot establish a matching processor, header or field layout.
+        let headerEnd = base.paramsOffset + 4
+        guard profile.bytes.prefix(headerEnd) == base.bytes.prefix(headerEnd) else {
+            throw RawConvError.badProfile("The profile header differs from the loaded RAF. Patch its own base profile.")
+        }
+        var outstanding = true
+        defer { if outstanding { uncertainTransfer() } }
+        try await confirmMode()
         let t0 = ContinuousClock.now
         var steps: [Step] = []
 
@@ -478,12 +557,18 @@ public actor FujiRawConverter {
             try await transport.command(PTP.Op.setDevicePropValue, [UInt32(Prop.profile)], sending: profile.bytes, timeout: timing.commandTimeout)
         }
         steps.append(Step(name: "set profile", ms: Self.ms(since: t)))
-        try requireOK(r1, "the RAW-conversion profile (D185)",
-                      hint: r1.code == PTP.Response.invalidDevicePropValue ? "A value in the patch is one the camera won't take (see the changes in renders.json)." : "")
+        // A definite refusal occurred before the trigger. Nothing can arrive late.
+        if !r1.isOK && !r1.responseMissing && r1.code != PTP.Response.sessionNotOpen {
+            let hint = r1.code == PTP.Response.invalidDevicePropValue
+                ? "A value in the patch is one the camera won't take (see the changes in renders.json)." : ""
+            let refusal = RawConvError.refused("the RAW-conversion profile (D185)", code: r1.code, hint: hint)
+            lastProfileRefusal = refusal
+            outstanding = false
+            throw refusal
+        }
+        try requireOK(r1, "the RAW-conversion profile (D185)", hint: "")
 
         t = ContinuousClock.now
-        var outstanding = true
-        defer { if outstanding { invalidateUpload() } }
         let r2 = try await checked("starting the conversion (D183)") {
             try await transport.command(PTP.Op.setDevicePropValue, [UInt32(Prop.startConversion)], sending: PTPPack.u16(start.rawValue), timeout: timing.commandTimeout)
         }
@@ -518,7 +603,10 @@ public actor FujiRawConverter {
             let th = try await checked("downloading the thumbnail (GetThumb)", retryBusyRead: true) {
                 try await transport.command(Op.getThumb, [handle], timeout: timing.downloadTimeout)
             }
-            if th.isOK, !th.responseMissing, !th.data.isEmpty {
+            guard !th.responseMissing, th.code != PTP.Response.sessionNotOpen else {
+                throw CameraError.disconnected("No confirmed thumbnail response. No object was deleted.")
+            }
+            if th.isOK, !th.data.isEmpty {
                 data = th.data
                 usedThumb = true
             } else {
@@ -544,25 +632,29 @@ public actor FujiRawConverter {
         outstanding = false
         try persist(data, usedThumb)
 
+        var cleanupUnconfirmed = false
         if confirmedRawMode, !usedThumb, kind == .jpeg {
             outstanding = true
             t = ContinuousClock.now
             // Persistence can be slow. Refuse cleanup if the camera's object set changed in the meantime.
+            try await confirmMode()
             let current = Set(try await handles("verifying the render before cleanup"))
             guard current == baseline.union([handle]), confirmedRawMode else {
                 throw CameraError.invalid("Camera objects changed before cleanup. No object was deleted.")
             }
             try Task.checkCancellation()
+            let active = session
             let deletion = try? await transport.command(Op.deleteObject, [handle], timeout: timing.commandTimeout)
-            let confirmed = deletion?.isOK == true && deletion?.responseMissing == false
-            outstanding = !confirmed
+            let confirmed = session == active && confirmedRawMode && deletion?.isOK == true && deletion?.responseMissing == false
+            cleanupUnconfirmed = !confirmed
+            outstanding = cleanupUnconfirmed
             if !confirmed { log("Temporary render cleanup was not confirmed.") }
             steps.append(Step(name: confirmed ? "delete" : "delete unconfirmed", ms: Self.ms(since: t)))
         } else {
             log("Leaving the camera object in place. Cleanup requires a full JPEG in confirmed RAW mode.")
         }
         return RenderResult(data: data, kind: kind, handle: handle, thumbnail: usedThumb,
-                            steps: steps, totalMs: Self.ms(since: t0), staleHandles: stale)
+                            steps: steps, totalMs: Self.ms(since: t0), staleHandles: stale, cleanupUnconfirmed: cleanupUnconfirmed)
     }
 
     // MARK: Helpers
@@ -613,6 +705,7 @@ public actor FujiRawConverter {
                 guard session == active else { throw CancellationError() }
                 let result = try await body()
                 guard session == active else { throw CancellationError() }
+                if result.code == PTP.Response.sessionNotOpen { throw CameraError.disconnected("USB session ended.") }
                 guard retryBusyRead, !result.responseMissing, result.code == PTP.Response.deviceBusy,
                       retries < 3 else { return result }
                 retries += 1

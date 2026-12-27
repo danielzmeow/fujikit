@@ -81,10 +81,15 @@ struct ImportUSBTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = ImportLibrary(root: root)
         // An earlier run died 1.2 MB into DSCF0008.JPG.
-        let jpgItem = ImportItem(id: "ptp:34", name: "DSCF0008.JPG", size: bodies["DSCF0008.JPG"]!.count)
+        let jpgItem = ImportItem(id: "ptp:34", name: "DSCF0008.JPG", size: bodies["DSCF0008.JPG"]!.count,
+                                 captured: CaptureTime.parsePTP(ptpDate("2026-10-09", "150000")))
         let staged = try await library.stagingURL(for: jpgItem)
-        try bodies["DSCF0008.JPG"]!.prefix(1_200_000).write(to: staged.appendingPathExtension("part"))
-        let s = try await PhotoImporter.run(source: PTPCardSource(transport: fake, layout: .standard, route: .usb), library: library,
+        let source = PTPCardSource(transport: fake, layout: .standard, route: .usb)
+        let identity = await source.transferIdentity(jpgItem, mode: .original)
+        let earlier = try PartialFile(destination: staged, expected: jpgItem.size!, identity: identity)
+        try earlier.append(bodies["DSCF0008.JPG"]!.prefix(1_200_000))
+        earlier.close()
+        let s = try await PhotoImporter.run(source: source, library: library,
                                             options: ImportOptions(since: nil, thumbnails: false, includeRAW: false))
         #expect(s.saved.map(\.file).sorted() == ["DSCF0007.JPG", "DSCF0008.JPG"])
         #expect(try Data(contentsOf: library.folder(for: "2026-10-09").appendingPathComponent("DSCF0008.JPG")) == bodies["DSCF0008.JPG"])

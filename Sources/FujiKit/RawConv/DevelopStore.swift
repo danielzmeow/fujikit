@@ -64,6 +64,15 @@ extension DevelopBatch {
             }
         }
 
+        /// A timing repeat may omit a second copy only after verifying the original again.
+        /// A changed or missing first output is never silently replaced.
+        package func saveRender(_ bytes: Data, as name: String, reusing previous: String? = nil) throws -> String {
+            if RenderedImageKind(sniffing: bytes) == .jpeg { try DevelopBatch.validateJPEG(bytes) }
+            if let previous, try read(previous, limit: Self.imageLimit) == bytes { return previous }
+            try saveNew(bytes, as: name)
+            return name
+        }
+
         func read(_ name: String, limit: Int) throws -> Data? {
             guard !name.contains("/") else { throw CameraError.invalid("Expected one file name.") }
             let handle = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
