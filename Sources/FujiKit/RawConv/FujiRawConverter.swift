@@ -325,10 +325,16 @@ public actor FujiRawConverter {
 
     public func disconnect() async {
         session &+= 1
+        invalidateUpload()
+        await transport.close()
+    }
+
+    // After an ambiguous transfer a late result could be attributed to a different RAF.
+    // Require a new session and a fresh upload before accepting another conversion.
+    private func invalidateUpload() {
         confirmedRawMode = false
         baseProfile = nil
         rafModel = nil
-        await transport.close()
     }
 
     // MARK: RAF upload
@@ -376,6 +382,7 @@ public actor FujiRawConverter {
         baseProfile = nil
         rafModel = nil
         var steps: [Step] = []
+        defer { if baseProfile == nil { invalidateUpload() } }
 
         var t = ContinuousClock.now
         let r1 = try await checked("SendObjectInfo (900C)") {
@@ -441,6 +448,16 @@ public actor FujiRawConverter {
         profile: D185Profile, start: StartValue = .zero, thumbnail: Bool = false,
         beforeCleanup: (@Sendable (Data) throws -> Void)? = nil
     ) async throws -> RenderResult {
+        try await renderForExport(profile: profile, start: start, thumbnail: thumbnail) { data, _ in
+            try beforeCleanup?(data)
+        }
+    }
+
+    /// Pass the actual download kind to the CLI, including GetThumb fallback.
+    package func renderForExport(
+        profile: D185Profile, start: StartValue, thumbnail: Bool,
+        persist: @Sendable (Data, Bool) throws -> Void
+    ) async throws -> RenderResult {
         // Actor isolation alone does not prevent another render entering while we await a USB transaction.
         guard !busy else { throw CameraError.invalid("A RAW conversion or upload is already in progress.") }
         busy = true
@@ -465,6 +482,8 @@ public actor FujiRawConverter {
                       hint: r1.code == PTP.Response.invalidDevicePropValue ? "A value in the patch is one the camera won't take (see the changes in renders.json)." : "")
 
         t = ContinuousClock.now
+        var outstanding = true
+        defer { if outstanding { invalidateUpload() } }
         let r2 = try await checked("starting the conversion (D183)") {
             try await transport.command(PTP.Op.setDevicePropValue, [UInt32(Prop.startConversion)], sending: PTPPack.u16(start.rawValue), timeout: timing.commandTimeout)
         }
@@ -520,9 +539,13 @@ public actor FujiRawConverter {
             throw CameraError.invalid("Empty, incomplete or unrecognized RAW conversion result. No object was deleted.")
         }
         try Task.checkCancellation()
-        try beforeCleanup?(data)
+        // A local save error leaves a known, finished object on the camera.
+        // A subsequent render can safely exclude that handle from its baseline.
+        outstanding = false
+        try persist(data, usedThumb)
 
         if confirmedRawMode, !usedThumb, kind == .jpeg {
+            outstanding = true
             t = ContinuousClock.now
             // Persistence can be slow. Refuse cleanup if the camera's object set changed in the meantime.
             let current = Set(try await handles("verifying the render before cleanup"))
@@ -532,6 +555,7 @@ public actor FujiRawConverter {
             try Task.checkCancellation()
             let deletion = try? await transport.command(Op.deleteObject, [handle], timeout: timing.commandTimeout)
             let confirmed = deletion?.isOK == true && deletion?.responseMissing == false
+            outstanding = !confirmed
             if !confirmed { log("Temporary render cleanup was not confirmed.") }
             steps.append(Step(name: confirmed ? "delete" : "delete unconfirmed", ms: Self.ms(since: t)))
         } else {

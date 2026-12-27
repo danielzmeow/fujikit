@@ -457,6 +457,10 @@ struct FujiRawConverterTests {
             Issue.record("expected a wedge")
         } catch let e as RawConvError {
             #expect(e.isWedge)
+            #expect(await conv.baseProfile == nil)
+            await #expect(throws: CameraError.self) {
+                try await conv.loadRaf(data: FakeRawConvCamera.tinyRAF())
+            }
             #expect(e.description.contains("switch it OFF") && e.description.contains("power cycle"))
         }
     }

@@ -29,9 +29,9 @@ extension DevelopBatch {
 
     // Keep a directory descriptor throughout the run. Pin every output operation to it,
     // reject symlinks, and serialize writers even when two CLI processes start together.
-    final class Output: Sendable {
+    package final class Output: Sendable {
         let fd: Int32
-        init?(_ url: URL, creating: Bool) throws {
+        package init?(_ url: URL, creating: Bool) throws {
             if creating {
                 try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
@@ -46,6 +46,23 @@ extension DevelopBatch {
             fd = dir
         }
         deinit { close(fd) }
+
+        package func requireUnused(_ name: String) throws {
+            var info = stat()
+            guard !name.contains("/"), !name.utf8.contains(0),
+                  fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0, errno == ENOENT else {
+                throw CameraError.invalid("Cannot create \(name). Choose a fresh output directory.")
+            }
+        }
+
+        /// Publish once and verify the exact bytes before a temporary camera object can be removed.
+        package func saveNew(_ data: Data, as name: String) throws {
+            try requireUnused(name)
+            try publish(data, as: name)
+            guard try read(name, limit: data.count) == data else {
+                throw CameraError.invalid("Could not verify \(name) after saving.")
+            }
+        }
 
         func read(_ name: String, limit: Int) throws -> Data? {
             guard !name.contains("/") else { throw CameraError.invalid("Expected one file name.") }

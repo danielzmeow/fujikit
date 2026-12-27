@@ -45,11 +45,16 @@ enum RawConvCLI {
             "--render-timeout", "--poll-ms", "--profile", "--timeout", "--catalog",
         ]
 
-        init(_ argv: [String]) {
+        init(_ argv: [String]) throws {
+            guard argv.first == "rawconv" else {
+                throw RawConvError.invalidSettings("Put rawconv before its options.")
+            }
             var it = argv.dropFirst().makeIterator()   // argv[0] is the command name
             while let a = it.next() {
                 if Self.valued.contains(a) {
-                    values[a] = it.next() ?? ""
+                    guard let value = it.next(), !value.isEmpty, !value.hasPrefix("--"), value != "-h",
+                          values[a] == nil else { throw RawConvError.invalidSettings("Missing or repeated \(a).") }
+                    values[a] = value
                 } else if a.hasPrefix("-") {
                     flags.insert(a == "-v" ? "--verbose" : a)
                 } else {
@@ -58,20 +63,48 @@ enum RawConvCLI {
             }
         }
 
+        func validate() throws {
+            let valid: Set<String> = ["--unchanged", "--keep-repeats", "--thumb", "--rehearse", "--dry-run", "--verbose"]
+            guard positional.count <= 1, flags.isSubset(of: valid) else {
+                throw RawConvError.invalidSettings("Unexpected argument. See fuji rawconv --help.")
+            }
+            guard flags.contains("--dry-run") || values["--profile"] == nil else {
+                throw RawConvError.invalidSettings("--profile requires --dry-run.")
+            }
+            guard ["0", "1", "both"].contains(values["--start"] ?? "0"),
+                  ["4", "5"].contains(values["--exposure-index"] ?? "5") else {
+                throw RawConvError.invalidSettings("Use --start 0|1|both and --exposure-index 4|5.")
+            }
+            for key in ["--timeout", "--catalog", "--render-timeout", "--poll-ms", "--repeat"] where values[key] != nil {
+                guard let n = int(key), n > 0 else { throw RawConvError.invalidSettings("Use a positive integer for \(key).") }
+            }
+        }
+
         func int(_ k: String) -> Int? { values[k].flatMap { Int($0) } }
         var verbose: Bool { flags.contains("--verbose") }
     }
 
-    struct Job {
+    struct Job: Sendable {
         var variant: RenderVariant
         var start: FujiRawConverter.StartValue
         var pass: Int
         var keep: Bool
+
+        func file(_ stem: String, both: Bool, thumbnail: Bool, rehearse: Bool, kind: RenderedImageKind) -> String {
+            var file = "\(stem)__\(variant.name)"
+            if both { file += ".d183-\(start.rawValue)" }
+            if pass > 1 { file += ".p\(pass)" }
+            if thumbnail { file += ".thumb" }
+            if rehearse { file += ".REHEARSAL" }
+            return file + "." + kind.fileExtension
+        }
     }
 
     static func run(_ argv: [String]) async throws {
-        let a = Args(argv)
+        let a = try Args(argv)
         if a.flags.contains("--help") || a.flags.contains("-h") { print(usage); return }
+
+        try a.validate()
 
         // Inputs.
         var variantsFile: VariantsFile?
@@ -114,11 +147,15 @@ enum RawConvCLI {
             variants.insert(.unchanged, at: 0)
             if !wantUnchanged { print("no --recipe/--variants: rendering the unchanged profile (fidelity test)") }
         }
-        var seen: [String: Int] = [:]
+        var seen = Set<String>()
         for i in variants.indices {
-            var n = RenderVariant.slug(variants[i].name)
-            seen[n, default: 0] += 1
-            if seen[n]! > 1 { n += "-\(seen[n]!)" }
+            let slug = RenderVariant.slug(variants[i].name)
+            var n = slug
+            var suffix = 2
+            while !seen.insert(n).inserted {
+                n = "\(slug)-\(suffix)"
+                suffix += 1
+            }
             variants[i].name = n
             do { try variants[i].settings.validate() } catch { throw RawConvError.invalidSettings("variant \(n): \(error)") }
         }
@@ -135,7 +172,10 @@ enum RawConvCLI {
         case "both": [.zero, .one]
         default: [.zero]
         }
-        let passes = max(1, a.int("--repeat") ?? 1)
+        let passes = a.int("--repeat") ?? 1
+        guard passes <= Int.max / starts.count / variants.count else {
+            throw RawConvError.invalidSettings("Too many render passes.")
+        }
         let keepRepeats = a.flags.contains("--keep-repeats")
         let thumb = a.flags.contains("--thumb")
         let rehearse = a.flags.contains("--rehearse")
@@ -143,7 +183,12 @@ enum RawConvCLI {
 
         let defaultOut = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Dial In/colorlab/\(name)/renders")
         let out = a.values["--out"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? defaultOut
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        guard let folder = try DevelopBatch.Output(out, creating: true) else {
+            throw CameraError.invalid("Cannot open the output directory.")
+        }
+        try folder.requireUnused("renders.json")
+        let profileFile = "\(name).d185.bin"
+        if !dryRun { try folder.requireUnused(profileFile) }
 
         let renderedBy = dryRun ? "DRY RUN: no camera, nothing rendered"
             : rehearse ? "REHEARSAL fake camera: these files are the RAF's embedded camera JPEG, NOT re-renders"
@@ -159,7 +204,7 @@ enum RawConvCLI {
 
         if dryRun {
             try dryRunPatches(a, variants: variants, layout: layout, manifest: &manifest, out: out)
-            try manifest.jsonData().write(to: manifestURL)
+            try folder.saveNew(manifest.jsonData(), as: "renders.json")
             print("wrote \(manifestURL.path) (dry run, no images)")
             return
         }
@@ -198,23 +243,31 @@ enum RawConvCLI {
             manifest.upload = load.steps
             print("  " + load.steps.map(\.line).joined(separator: " · "))
             let base = load.profile
-            let profileFile = "\(name).d185.bin"
-            try base.bytes.write(to: out.appendingPathComponent(profileFile))
+            try folder.saveNew(base.bytes, as: profileFile)
             let section = RenderManifest.profileSection(base, layout: layout, file: profileFile)
             manifest.profile = section
             if rehearse { print("(REHEARSAL: this is the fake camera's SYNTHETIC profile, not your camera's)") }
             printProfile(base, section)
 
             // Render.
-            var jobs: [Job] = []
-            for pass in 1...passes {
-                for v in variants { for s in starts { jobs.append(Job(variant: v, start: s, pass: pass, keep: pass == 1 || keepRepeats)) } }
-            }
-            for (i, job) in jobs.enumerated() {
+            let perPass = variants.count * starts.count
+            let total = perPass * passes
+            for i in 0..<total {
+                try Task.checkCancellation()
+                let pass = 1 + i / perPass
+                let job = Job(variant: variants[(i % perPass) / starts.count], start: starts[i % starts.count],
+                              pass: pass, keep: pass == 1 || keepRepeats)
                 let tag = job.variant.name + (starts.count > 1 ? " d183=\(job.start.rawValue)" : "") + (passes > 1 ? " #\(job.pass)" : "")
                 var rec = RenderManifest.Record(variant: job.variant, pass: job.pass, thumbnail: thumb, startValue: job.start.rawValue)
                 do {
-                    let (r, patch) = try await conv.render(job.variant.settings, layout: layout, start: job.start, thumbnail: thumb)
+                    let patch = try D185Patch.apply(job.variant.settings, to: base, layout: layout)
+                    let r = try await conv.renderForExport(profile: patch.profile, start: job.start, thumbnail: thumb) { bytes, usedThumb in
+                        if job.keep {
+                            let file = job.file(name, both: starts.count > 1, thumbnail: usedThumb, rehearse: rehearse,
+                                                kind: RenderedImageKind(sniffing: bytes))
+                            try folder.saveNew(bytes, as: file)
+                        }
+                    }
                     rec.changes = patch.changes
                     rec.notes = patch.notes
                     rec.steps = r.steps
@@ -225,16 +278,13 @@ enum RawConvCLI {
                     rec.sha256 = SHA256.hash(data: r.data).map { String(format: "%02x", $0) }.joined()
                     if let size = JPEGSize.of(r.data) { rec.width = size.width; rec.height = size.height }
                     if job.keep {
-                        var file = "\(name)__\(job.variant.name)"
-                        if starts.count > 1 { file += ".d183-\(job.start.rawValue)" }
-                        if job.pass > 1 { file += ".p\(job.pass)" }
-                        if r.thumbnail { file += ".thumb" }
-                        if rehearse { file += ".REHEARSAL" }
-                        file += "." + r.kind.fileExtension
-                        try r.data.write(to: out.appendingPathComponent(file))
-                        rec.file = file
+                        rec.file = job.file(name, both: starts.count > 1, thumbnail: r.thumbnail, rehearse: rehearse, kind: r.kind)
                     }
-                    var line = "[\(i + 1)/\(jobs.count)] \(tag): " + r.steps.map(\.line).joined(separator: " · ")
+                    if r.steps.contains(where: { $0.name == "delete unconfirmed" }) {
+                        manifest.variants.append(rec)
+                        throw CameraError.invalid("Render saved. Camera cleanup was not confirmed. Inspect the camera before continuing.")
+                    }
+                    var line = "[\(i + 1)/\(total)] \(tag): " + r.steps.map(\.line).joined(separator: " · ")
                     line += String(format: " · total %.2fs", r.totalMs / 1000)
                     if let w = rec.width, let h = rec.height { line += " · \(w)×\(h)" }
                     if r.kind != .jpeg { line += " · \(r.kind.rawValue.uppercased())!" }
@@ -250,12 +300,15 @@ enum RawConvCLI {
                     if e.isWedge {
                         manifest.aborted = e.description
                         manifest.timing = .from(upload: manifest.upload, records: manifest.variants)
-                        try manifest.jsonData().write(to: manifestURL)
-                        print("[\(i + 1)/\(jobs.count)] \(tag): WEDGED. Saved what was done: \(manifestURL.path)")
+                        try folder.saveNew(manifest.jsonData(), as: "renders.json")
+                        print("[\(i + 1)/\(total)] \(tag): WEDGED. Saved what was done: \(manifestURL.path)")
                         await conv.disconnect()
                         throw e
                     }
-                    print("[\(i + 1)/\(jobs.count)] \(tag): FAILED: \(e.description)")
+                    // A refused profile is a definite pre-trigger failure. Other failures
+                    // can leave a pending conversion or unusable connection.
+                    guard case .refused("the RAW-conversion profile (D185)", _, _) = e else { throw e }
+                    print("[\(i + 1)/\(total)] \(tag): FAILED: \(e.description)")
                     continue
                 }
                 manifest.variants.append(rec)
@@ -264,7 +317,7 @@ enum RawConvCLI {
             if manifest.aborted == nil {
                 manifest.aborted = "\(error)"
                 manifest.timing = .from(upload: manifest.upload, records: manifest.variants)
-                try? manifest.jsonData().write(to: manifestURL)
+                try? folder.saveNew(manifest.jsonData(), as: "renders.json")
             }
             await conv.disconnect()
             throw error
@@ -272,13 +325,16 @@ enum RawConvCLI {
         await conv.disconnect()
 
         manifest.timing = .from(upload: manifest.upload, records: manifest.variants)
-        try manifest.jsonData().write(to: manifestURL)
+        try folder.saveNew(manifest.jsonData(), as: "renders.json")
         if let t = manifest.timing {
             print(String(format: "timing: upload %@ · first render %@ · later renders %@ (min %@, max %@) · %d rendered%@",
                          fmt(t.uploadMs), fmt(t.firstRenderMs), fmt(t.laterMeanMs), fmt(t.laterMinMs), fmt(t.laterMaxMs), t.renders,
                          t.deterministic.map { $0 ? " · repeats byte-identical" : " · repeats DIFFER byte-wise" } ?? ""))
         }
         print("wrote \(manifestURL.path)")
+        if let failure = manifest.variants.compactMap(\.error).first {
+            throw RawConvError.invalidSettings("One or more renders failed. See renders.json. \(failure)")
+        }
     }
 
     // MARK: Pieces
