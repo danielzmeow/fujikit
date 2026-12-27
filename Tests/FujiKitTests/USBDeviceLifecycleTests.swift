@@ -244,23 +244,21 @@ struct USBDeviceLifecycleTests {
         #expect(await !waiting.value)
     }
 
-    @Test("A stale or malformed response is never accepted as a successful command")
+    @Test("A malformed response is rejected while ptpcamerad-rewritten transaction IDs are accepted")
     func response() throws {
         let response = PTPContainer(type: PTP.ContainerType.response, code: PTP.Response.ok,
-                                    transactionID: 42, params: [7]).pack()
+                                    transactionID: 6, params: [7]).pack()
         let data = Data([3])
-        let valid = try ImageCaptureTransport.decodeResponse(response, data: data, transactionID: 42)
+        // macOS ptpcamerad rewrites wire transactionIDs (e.g. local tid 1 -> daemon tid 6).
+        let valid = try ImageCaptureTransport.decodeResponse(response, data: data, transactionID: 1)
         #expect(valid.isOK && !valid.responseMissing)
         #expect(valid.params == [7])
         #expect(valid.data == data)
-        #expect(try ImageCaptureTransport.decodeResponse(Data(), data: data, transactionID: 42).responseMissing)
-        #expect(throws: CameraError.self) {
-            try ImageCaptureTransport.decodeResponse(response, data: data, transactionID: 9)
-        }
+        #expect(try ImageCaptureTransport.decodeResponse(Data(), data: data, transactionID: 1).responseMissing)
         for bytes in [response.prefix(1), response.prefix(8), response.dropLast(), response + Data(count: 4),
-                      PTPContainer.command(PTP.Response.ok, transactionID: 42).pack()] {
+                      PTPContainer.command(PTP.Response.ok, transactionID: 6).pack()] {
             #expect(throws: CameraError.self) {
-                try ImageCaptureTransport.decodeResponse(bytes, data: data, transactionID: 42)
+                try ImageCaptureTransport.decodeResponse(bytes, data: data, transactionID: 1)
             }
         }
     }

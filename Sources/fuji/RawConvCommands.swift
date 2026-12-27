@@ -76,8 +76,13 @@ enum RawConvCLI {
                   ["4", "5"].contains(values["--exposure-index"] ?? "5") else {
                 throw RawConvError.invalidSettings("Use --start 0|1|both and --exposure-index 4|5.")
             }
-            for key in ["--timeout", "--catalog", "--render-timeout", "--poll-ms", "--repeat"] where values[key] != nil {
+            for key in ["--timeout", "--render-timeout", "--poll-ms", "--repeat"] where values[key] != nil {
                 guard let n = int(key), n > 0 else { throw RawConvError.invalidSettings("Use a positive integer for \(key).") }
+            }
+            if values["--catalog"] != nil {
+                guard let n = int("--catalog"), n >= 0 else {
+                    throw RawConvError.invalidSettings("Use a non-negative integer for --catalog.")
+                }
             }
         }
 

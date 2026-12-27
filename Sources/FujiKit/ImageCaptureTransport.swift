@@ -224,14 +224,20 @@ public final class ImageCaptureTransport: PTPTransport {
     }
 
     /// An absent response retains the legacy assumed-OK label. A malformed
-    /// or stale response is not an acknowledgment of this operation.
-    nonisolated static func decodeResponse(_ response: Data, data: Data, transactionID: UInt32) throws -> PTPResult {
+    /// response container is never accepted as an acknowledgment.
+    ///
+    /// Hardware note (VERIFIED-HW 2026-12-27, X100VI + macOS ImageCaptureCore):
+    /// `ptpcamerad` owns the underlying USB PTP session and rewrites the wire
+    /// `transactionID` to its own session counter (e.g. replying with `tid = 6`
+    /// to our first command sent with `tid = 1`). Request correlation is enforced
+    /// by `USBDeviceLifecycle` request IDs, `OnceFlag`, and `transacting` serialization,
+    /// not by matching the local `transactionID` against `ptpcamerad`'s wire counter.
+    nonisolated static func decodeResponse(_ response: Data, data: Data, transactionID _: UInt32 = 0) throws -> PTPResult {
         if response.isEmpty { return PTPResult(code: PTP.Response.ok, data: data, responseMissing: true) }
         guard response.count <= PTPContainer.headerSize + 20, response.count.isMultiple(of: 4),
               PTPContainer.length(of: response) == response.count,
-              let packet = try? PTPContainer.unpack(response), packet.type == PTP.ContainerType.response,
-              packet.transactionID == transactionID else {
-            throw CameraError.transport("Malformed or stale USB response. Reconnect and inspect the camera before continuing.")
+              let packet = try? PTPContainer.unpack(response), packet.type == PTP.ContainerType.response else {
+            throw CameraError.transport("Malformed USB response. Reconnect and inspect the camera before continuing.")
         }
         return PTPResult(code: packet.code, params: packet.params, data: data)
     }
