@@ -36,6 +36,32 @@ jobs:
       - name: Test portable firmware lookup and evidence checks
         run: python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'
 
+  browser:
+    name: WebUSB client, virtual camera and offline kit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: browser
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: node scripts/check-lab.mjs
+      - run: npm run kit
+      - name: Verify offline kit in a separate folder
+        run: |
+          unzip -q dist/FujiKit-Web.zip -d "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/FujiKit-Web"
+          sha256sum -c SHA256SUMS
+          node starter.mjs
+          npm install --offline --ignore-scripts --no-fund --no-audit ./*.tgz
+          node --input-type=module -e "import '@maam00/fujikit-web'; import '@maam00/fujikit-web/simulator'"
+
   android:
     name: Android USB reader and simulated camera
     runs-on: ubuntu-latest
@@ -104,6 +130,13 @@ jobs:
         run: |
           python3 scripts/verify-recipe-archive.py .build/debug/fuji
           node conformance/recipe-archive-v2/check.mjs -- .build/debug/fuji recipe-archive adapter
+
+      - name: Verify browser recipe conversions through the Swift CLI
+        working-directory: browser
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          FUJIKIT_TEST_CLI=../.build/debug/fuji node --test test/backup.test.mjs
 
       - name: Build FujiKit library for iOS
         run: xcodebuild -scheme FujiKit -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO

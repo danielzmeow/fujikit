@@ -1,0 +1,149 @@
+// Run against the self-contained distribution, in an isolated local Chromium profile.
+import { chromium } from 'playwright-core'
+import { build } from 'esbuild'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { parseArchive, parseBackup } from '../dist/index.js'
+const browser = await chromium.launch(
+  process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }
+)
+try {
+  const page = await browser.newPage({ viewport: { width: 1220, height: 990 } })
+  page.setDefaultTimeout(10000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text())
+  })
+  page.on('request', (req) => {
+    if (!req.url().startsWith('file:')) errors.push(req.url())
+  })
+  const lab = new URL('../dist/FujiKit-Lab.html', import.meta.url)
+  assert.ok((await readFile(lab, 'utf8')).includes('Recipe workbench'))
+  await page.goto(lab.href)
+  await page.locator('.slot').first().waitFor()
+  assert.equal(await page.locator('.slot').count(), 7)
+  await page.locator('.slot').nth(1).click()
+  assert.equal(await page.locator('#name').textContent(), 'Classic Chrome')
+  const screenshot = async (suffix) => {
+    if (process.env.SHOT)
+      await page.screenshot({ path: process.env.SHOT + '-' + suffix + '.png', fullPage: true })
+  }
+
+  for (const [fault, result] of [
+    ['normal', 'verified and restored'],
+    ['cursor', 'did not select'],
+    ['refused', 'refused'],
+    ['dropped', 'mismatch'],
+    ['disconnect', 'disconnect'],
+    ['firmware', 'firmware'],
+  ]) {
+    await page.selectOption('#fault', fault)
+    await page.click('#test')
+    await page.waitForFunction((s) => document.querySelector('#report').textContent.includes(s), result)
+    assert.equal(await page.locator('#report').getAttribute('class'), fault === 'normal' ? 'good' : 'bad')
+  }
+  await page.click('#run')
+  await page.locator('#results.good').waitFor()
+  assert.match(await page.locator('#results').textContent(), /6 simulated/)
+  await page.selectOption('#fault', 'normal')
+  await page.click('#test')
+  await page.locator('#report.good').waitFor()
+  await screenshot('desktop')
+  async function download(selector) {
+    const [event] = await Promise.all([page.waitForEvent('download'), page.click(selector)])
+    return readFile(await event.path())
+  }
+  const recipe = await download('#export')
+  assert.equal(parseArchive(recipe).recipe.film_sim, 'Classic Chrome')
+  const original = await download('#backup')
+  assert.equal(parseBackup(original).slots.length, 7)
+  const cli = await download('#cli')
+  for (const [bytes, count] of [
+    [recipe, 1],
+    [cli, 7],
+    [original, 7],
+  ]) {
+    await page.setInputFiles('#json', { name: 'backup.json', mimeType: 'application/json', buffer: bytes })
+    await page.waitForFunction((n) => document.querySelectorAll('.slot').length === n, count)
+  }
+  await page.setInputFiles('#json', {
+    name: 'bad.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{}'),
+  })
+  await page.locator('#message.bad').waitFor()
+  assert.equal(await page.locator('.slot').count(), 7)
+  await page.click('#reset')
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.locator('.slot').nth(2).click()
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
+  await page.click('#test')
+  await page.locator('#report.good').waitFor()
+  await page.click('#run')
+  await page.locator('#results.good').waitFor()
+  await screenshot('mobile')
+  // Separate bundle = separate simulated-device registry. The lab exercises
+  // all physical-path guards and captures writes into an in-memory directory.
+  // No navigator USB provider or real filesystem picker reaches code under test.
+  const stub = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `
+      import {SimulatedCamera, simulatedUSB} from './dist/simulator.js'
+      const body = new SimulatedCamera()
+      window.commands = body.commands
+      Object.defineProperty(navigator, 'usb', {value:simulatedUSB(body)})
+      window.files = []
+      window.showDirectoryPicker = async () => ({
+        getDirectoryHandle:async name=>({
+          name,
+          getFileHandle:async file=>({
+            createWritable:async()=>({
+              write:async bytes=>window.files.push([file,bytes.length]),
+              close:async()=>{}
+            })
+          })
+        })
+      })
+    `,
+    },
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    target: 'es2022',
+  })
+  await page.addScriptTag({ content: stub.outputFiles[0].text })
+  await page.click('#connect')
+  await page.waitForFunction(() => document.getElementById('mode').textContent.includes('Physical'))
+  await page.setInputFiles('#raw', {
+    name: 'bad.RAF',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(60),
+  })
+  await page.click('#run')
+  await page.locator('#results.bad').waitFor()
+  assert.equal(await page.evaluate(() => window.commands.includes('900c')), false)
+  if (process.env.FUJIKIT_RAF) {
+    await page.setInputFiles('#raw', process.env.FUJIKIT_RAF)
+    await page.click('#run')
+    await page.locator('#results.good').waitFor({ timeout: 30000 })
+    const files = await page.evaluate(() => window.files)
+    assert.equal(files.length, 3)
+    assert.ok(files.slice(0, 2).every(([file, n]) => file.endsWith('.jpg') && n === 137))
+    assert.equal(files[2][0], 'results.json')
+    assert.equal(await page.evaluate(() => window.commands.filter((c) => c === '900d').length), 1)
+    console.log('Local RAF exercised two looks on a USB double. Two gray placeholders and receipt in memory.')
+  }
+  await page.click('#connect')
+  assert.equal(
+    await page.evaluate(() => window.commands.some((c) => c.startsWith('set d18d') || c === '100b')),
+    false
+  )
+  assert.deepEqual(errors, [])
+  console.log(
+    'Chrome lab passed. Two viewports, six scenarios, batch, local downloads and imports, no network.'
+  )
+} finally {
+  await browser.close()
+}

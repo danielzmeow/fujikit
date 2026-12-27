@@ -20,6 +20,7 @@ Beyond Swift, a [**FilmKit Studio fork**](https://github.com/stefanovazzocell/fi
 
 | Goal | Start here |
 | --- | --- |
+| Build a browser app | [TypeScript SDK and virtual WebUSB camera](browser/) · test an existing client, exchange backups or rehearse a RAW batch without hardware · developer preview |
 | Build a camera app | [Add the Swift package](#use-fujikit-in-your-swift--ios--macos-app) · [Change and restore a simulated slot](examples/SDKStarter) |
 | Share USB between features | [Serialize slot and RAW workflows, then hand off to import](docs/SHARED-SESSION.md) |
 | Develop a folder of RAFs | [Plan and resume batches in Swift or the CLI](docs/BATCH-RAW.md) · [Single-image API](Sources/FujiKit/RawConv/FujiRawConverter.swift) |

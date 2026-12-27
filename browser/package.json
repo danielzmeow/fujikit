@@ -1,0 +1,47 @@
+{
+  "name": "@maam00/fujikit-web",
+  "version": "0.1.0-preview.1",
+  "description": "Fujifilm X100VI browser SDK, portable recipe backups and a camera simulator",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maam00/fujikit.git",
+    "directory": "browser"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./simulator": {
+      "types": "./dist/simulator.d.ts",
+      "import": "./dist/simulator.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist/*.js",
+    "demo",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "dist/*.d.ts",
+    "dist/FujiKit-Lab.html"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build",
+    "demo": "npm run build && node scripts/serve.mjs",
+    "test:browser": "npm run build && node scripts/check-lab.mjs",
+    "kit": "npm run build && node scripts/kit.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.56.1",
+    "typescript": "5.9.3"
+  }
+}
