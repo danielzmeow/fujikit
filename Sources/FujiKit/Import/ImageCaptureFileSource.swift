@@ -151,6 +151,7 @@ public final class ImageCaptureFileSource: PhotoSource {
     }
 
     public func read(_ item: ImportItem, offset: Int, length: Int) async throws -> Data? {
+        try SourceDownload.checkRange(offset: offset, length: length)
         let f = try file(item)
         return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
             f.requestReadData(atOffset: off_t(offset), length: off_t(length)) { @Sendable data, error in
@@ -161,14 +162,11 @@ public final class ImageCaptureFileSource: PhotoSource {
 
     public func download(_ item: ImportItem, to destination: URL, progress: @escaping @Sendable (Int, Int?) -> Void) async throws -> Int {
         let f = try file(item)
-        let dir = destination.deletingLastPathComponent()
-        let fm = FileManager.default
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        let staged = try SourceDownload(destination: destination)
         let options: [ICDownloadOption: Any] = [
-            .downloadsDirectoryURL: dir,
-            .saveAsFilename: destination.lastPathComponent,
-            .overwrite: true,
+            .downloadsDirectoryURL: staged.directory,
+            .saveAsFilename: staged.file.lastPathComponent,
+            .overwrite: false,
             // Copy only: never let ImageCaptureCore remove the photo from the card after the download.
             .deleteAfterSuccessfulDownload: false,
         ]
@@ -177,7 +175,7 @@ public final class ImageCaptureFileSource: PhotoSource {
         let saved: String = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, any Error>) in
             let once = OnceFlag()
             let box = UncheckedBox(options)
-            _ = f.requestDownload(options: box.value) { @Sendable filename, error in
+            let transfer = f.requestDownload(options: box.value) { @Sendable filename, error in
                 guard once.claim() else { return }
                 if let error {
                     // One file failing is reported and skipped; an unplugged camera shows up as a timeout or on the next file.
@@ -188,15 +186,13 @@ public final class ImageCaptureFileSource: PhotoSource {
             }
             Task {
                 try? await Task.sleep(for: limit)
-                if once.claim() { cont.resume(throwing: ImportError.timeout("downloading \(item.name) over USB")) }
+                if once.claim() {
+                    transfer?.cancel()
+                    cont.resume(throwing: ImportError.timeout("downloading \(item.name) over USB"))
+                }
             }
         }
-        let landed = dir.appendingPathComponent(saved)
-        if landed.standardizedFileURL != destination.standardizedFileURL {
-            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-            try fm.moveItem(at: landed, to: destination)
-        }
-        let size = (try? fm.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.intValue ?? 0
+        let size = try staged.publish(savedAs: saved, expectedSize: item.size)
         progress(size, item.size)
         return size
     }

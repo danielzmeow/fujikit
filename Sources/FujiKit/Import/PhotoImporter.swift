@@ -19,22 +19,34 @@ public protocol PhotoSource: AnyObject, Sendable {
 }
 
 public enum PhotoImporter {
+    private static func validate(_ options: ImportOptions) throws {
+        guard (options.limit ?? 0) >= 0, (options.last ?? 0) >= 0 else {
+            throw ImportError.invalid("Import limits cannot be negative.")
+        }
+    }
+
+    // Unknown dates must sort consistently, even when file counters have wrapped.
+    private static func newestFirst(_ a: ImportItem, _ b: ImportItem) -> Bool {
+        switch (a.captured, b.captured) {
+        case let (x?, y?) where x != y: x > y
+        case (_?, nil): true
+        case (nil, _?): false
+        default: a.name > b.name
+        }
+    }
+
     /// Runs one import. Per-file failures are reported and skipped; a lost camera ends the run with `interrupted`
     /// (running the same command again resumes: finished files are in the manifest, partial ones in .incoming).
     public static func run(source: any PhotoSource, library: ImportLibrary, options: ImportOptions = ImportOptions(),
                            events: @escaping @Sendable (ImportEvent) -> Void = { _ in }) async throws -> ImportSummary {
         let started = ContinuousClock.now
         try Task.checkCancellation()
+        try validate(options)
         events(.note(options.since.map { "looking for photos from \($0) on" } ?? "looking for photos from every date"))
         var items = try await source.list(hint: ListHint(since: options.since, last: options.last))
         if let last = options.last, items.count > last {
             // Sources that can't cap their own listing: keep the newest `last` (capture time, then name).
-            items = Array(items.sorted { a, b in
-                switch (a.captured, b.captured) {
-                case let (x?, y?) where x != y: x > y
-                default: a.name > b.name
-                }
-            }.prefix(max(0, last)))
+            items = Array(items.sorted(by: newestFirst).prefix(last))
         }
         events(.listed(total: items.count))
 
@@ -45,11 +57,14 @@ public enum PhotoImporter {
             otherKinds += 1
             return false
         }
-        // A RAF without a date inherits its JPEG's (same stem, shot together).
-        let jpegTimes = Dictionary(items.compactMap { i in i.kind != .raw ? i.captured.map { (i.stem, $0) } : nil },
-                                   uniquingKeysWith: { a, _ in a })
-        for k in items.indices where items[k].captured == nil {
-            if let t = jpegTimes[items[k].stem] { items[k].captured = t }
+        // A camera may reuse a stem across cards or folders. Only inherit a still
+        // companion's timestamp for an undated RAF when the candidates agree.
+        var companions = [String: Set<CaptureTime>]()
+        for item in items where item.kind == .jpeg || item.kind == .heif {
+            if let time = item.captured { companions[item.stem, default: []].insert(time) }
+        }
+        for k in items.indices where items[k].kind == .raw && items[k].captured == nil {
+            if let times = companions[items[k].stem], times.count == 1 { items[k].captured = times.first }
         }
         // Still undated: probe the file's own EXIF (JPEG head, or RAF header → embedded JPEG). Only a date filter
         // needs it before downloading; otherwise each file is dated from its own EXIF once it's here (see commit below).
@@ -65,12 +80,7 @@ public enum PhotoImporter {
                 return false
             }
             return true
-        }.sorted { a, b in
-            switch (a.captured, b.captured) {
-            case let (x?, y?) where x != y: x > y
-            default: a.name > b.name
-            }
-        }
+        }.sorted(by: newestFirst)
 
         return try await importSelected(
             inRange, listedTotal: items.count + otherKinds, tooOld: tooOld, undated: undated, otherKinds: otherKinds,
@@ -86,6 +96,7 @@ public enum PhotoImporter {
     ) async throws -> ImportSummary {
         let started = ContinuousClock.now
         try Task.checkCancellation()
+        try validate(options)
         return try await importSelected(
             items, listedTotal: items.count, tooOld: 0, undated: 0, otherKinds: 0,
             started: started, from: source, into: library, options: options, events: events
@@ -101,15 +112,18 @@ public enum PhotoImporter {
         var todo: [(item: ImportItem, day: String, fileName: String)] = []
         var already = 0
         for item in inRange {
+            try ImportPath.check(item.name)
             let day = item.dayKey
             if options.reimport {
                 todo.append((item, day, item.name))
                 continue
             }
-            switch try await library.status(of: item, day: day, route: route) {
+            switch try await library.status(of: item, day: day, route: route, recordAdoption: !options.dryRun) {
             case .new(let fileName): todo.append((item, day, fileName))
             case .already: already += 1
-            case .adopted: already += 1; events(.skipped(item, "already in the folder (recorded in manifest.json)"))
+            case .adopted:
+                already += 1
+                events(.skipped(item, options.dryRun ? "already in the folder (dry run)" : "already in the folder (recorded in manifest.json)"))
             }
         }
         if let limit = options.limit, todo.count > limit { todo = Array(todo.prefix(limit)) }
@@ -171,6 +185,10 @@ public enum PhotoImporter {
                 let staged = try await library.stagingURL(for: item)
                 let bytes = try await source.download(item, to: staged) { got, total in events(.progress(item, bytes: got, total: total)) }
                 try Task.checkCancellation()
+                try ImportPath.checkNode(staged)
+                guard bytes > 0, try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize == bytes else {
+                    throw ImportError.incomplete("\(item.name): the downloaded file size could not be verified")
+                }
                 if item.kind == .jpeg && !JPEGCheck.isComplete(staged) {
                     try? FileManager.default.removeItem(at: staged)
                     throw ImportError.incomplete("\(item.name) arrived but doesn't end like a JPEG; not kept")
@@ -191,7 +209,9 @@ public enum PhotoImporter {
                 var fileName = entry.fileName
                 if let c = captured, c.dayKey != day {
                     day = c.dayKey
-                    if case .new(let n) = try await library.status(of: item, day: day, route: route) { fileName = n } else {
+                    if options.reimport {
+                        fileName = item.name
+                    } else if case .new(let n) = try await library.status(of: item, day: day, route: route) { fileName = n } else {
                         try? FileManager.default.removeItem(at: staged)
                         events(.skipped(item, "already imported under \(day)"))
                         continue

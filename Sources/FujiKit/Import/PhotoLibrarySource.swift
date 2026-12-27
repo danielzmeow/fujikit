@@ -43,7 +43,8 @@ public final class PhotoLibrarySource: PhotoSource, @unchecked Sendable {
         let u = name.uppercased()
         if u.hasSuffix(".RAF") { return true }
         for prefix in ["DSCF", "_DSF"] where u.hasPrefix(prefix) {
-            return u.dropFirst(prefix.count).prefix(4).allSatisfy(\.isNumber)
+            let digits = u.utf8.dropFirst(prefix.utf8.count).prefix(4)
+            return digits.count == 4 && digits.allSatisfy { (48...57).contains($0) }
         }
         return false
     }
@@ -94,19 +95,18 @@ public final class PhotoLibrarySource: PhotoSource, @unchecked Sendable {
     }
 
     public func read(_ item: ImportItem, offset: Int, length: Int) async throws -> Data? {
+        try SourceDownload.checkRange(offset: offset, length: length)
         guard offset == 0, let r = resource(item) else { return nil }
         return await Self.head(of: r, bytes: length)
     }
 
     public func download(_ item: ImportItem, to destination: URL, progress: @escaping @Sendable (Int, Int?) -> Void) async throws -> Int {
         guard let r = resource(item) else { throw ImportError.invalid("\(item.name) isn't in this listing") }
-        let fm = FileManager.default
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        let staged = try SourceDownload(destination: destination)
         let opts = PHAssetResourceRequestOptions()
         opts.isNetworkAccessAllowed = true
-        try await PHAssetResourceManager.default().writeData(for: r, toFile: destination, options: opts)
-        let size = (try? fm.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.intValue ?? 0
+        try await PHAssetResourceManager.default().writeData(for: r, toFile: staged.file, options: opts)
+        let size = try staged.publish()
         progress(size, size)
         return size
     }
@@ -117,20 +117,21 @@ public final class PhotoLibrarySource: PhotoSource, @unchecked Sendable {
 
     /// First `bytes` of a resource, then the request is cancelled.
     static func head(of r: PHAssetResource, bytes: Int) async -> Data? {
+        guard bytes > 0 else { return nil }
         let opts = PHAssetResourceRequestOptions()
         opts.isNetworkAccessAllowed = true
         let mgr = PHAssetResourceManager.default()
         let acc = HeadAccumulator(limit: bytes)
         return await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
-            var requestID: PHAssetResourceDataRequestID = 0
-            requestID = mgr.requestData(for: r, options: opts, dataReceivedHandler: { chunk in
-                if acc.add(chunk) {
-                    mgr.cancelDataRequest(requestID)
-                    if let d = acc.finish() { cont.resume(returning: d) }
+            let id = mgr.requestData(for: r, options: opts, dataReceivedHandler: { chunk in
+                if let prefix = acc.add(chunk) {
+                    if let id = prefix.cancel { mgr.cancelDataRequest(id) }
+                    cont.resume(returning: prefix.data)
                 }
             }, completionHandler: { _ in
                 if let d = acc.finish() { cont.resume(returning: d.isEmpty ? nil : d) }
             })
+            if acc.register(id) { mgr.cancelDataRequest(id) }
         }
     }
 
@@ -142,28 +143,43 @@ public final class PhotoLibrarySource: PhotoSource, @unchecked Sendable {
 }
 
 /// Collects chunks until `limit`, then hands the bytes out exactly once.
-private final class HeadAccumulator: @unchecked Sendable {
+final class HeadAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
     private var done = false
+    private var requestID: PHAssetResourceDataRequestID?
+    private var cancelWhenRegistered = false
     let limit: Int
 
     init(limit: Int) { self.limit = limit }
 
-    /// True once enough has arrived.
-    func add(_ chunk: Data) -> Bool {
+    /// The first callback can run before requestData returns its ID.
+    /// In that case the caller cancels the request here, never with a dummy ID.
+    func register(_ id: PHAssetResourceDataRequestID) -> Bool {
         lock.withLock {
-            data.append(chunk)
-            return data.count >= limit
+            requestID = id
+            return cancelWhenRegistered
+        }
+    }
+
+    func add(_ chunk: Data) -> (data: Data, cancel: PHAssetResourceDataRequestID?)? {
+        lock.withLock {
+            guard !done else { return nil }
+            data.append(contentsOf: chunk.prefix(limit - data.count))
+            guard data.count == limit else { return nil }
+            done = true
+            cancelWhenRegistered = requestID == nil
+            return (data, requestID)
         }
     }
 
     /// The bytes, the first time only.
     func finish() -> Data? {
         lock.withLock {
+            cancelWhenRegistered = false
             if done { return nil }
             done = true
-            return data.prefix(limit)
+            return data
         }
     }
 }

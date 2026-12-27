@@ -65,22 +65,32 @@ public struct CaptureTime: Sendable, Hashable, Comparable, CustomStringConvertib
         let base = String(format: "%04d-%02d-%02dT%02d:%02d:%02d", year, month, day, hour, minute, second)
         guard let off = utcOffset else { return base }
         let sign = off < 0 ? "-" : "+"
-        let a = abs(off)
+        let a = off.magnitude
         return base + String(format: "%@%02d:%02d", sign, a / 3600, (a % 3600) / 60)
     }
 
     public var description: String { iso }
 
     /// Sortable wall-clock value (offset ignored: everything on one card shares the camera's clock).
-    var sortKey: Int { ((((year * 100 + month) * 100 + day) * 100 + hour) * 100 + minute) * 100 + second }
+    private var sortKey: (Int, Int, Int, Int, Int, Int) { (year, month, day, hour, minute, second) }
 
     public static func < (a: CaptureTime, b: CaptureTime) -> Bool { a.sortKey < b.sortKey }
     public static func == (a: CaptureTime, b: CaptureTime) -> Bool { a.sortKey == b.sortKey }
-    public func hash(into h: inout Hasher) { h.combine(sortKey) }
+    public func hash(into h: inout Hasher) {
+        h.combine(year)
+        h.combine(month)
+        h.combine(day)
+        h.combine(hour)
+        h.combine(minute)
+        h.combine(second)
+    }
 
     var isPlausible: Bool {
-        (1990...2100).contains(year) && (1...12).contains(month) && (1...31).contains(day)
-            && (0...23).contains(hour) && (0...59).contains(minute) && (0...60).contains(second)
+        guard (1990...2100).contains(year), (1...12).contains(month),
+              (0...23).contains(hour), (0...59).contains(minute), (0...60).contains(second) else { return false }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        return (1...days[month - 1]).contains(day)
     }
 
     /// PTP DateTime string (ISO 15740 §5.3.5): "YYYYMMDDThhmmss[.s][Z|±hhmm]". An X100VI over USB sends
@@ -94,15 +104,23 @@ public struct CaptureTime: Sendable, Hashable, Comparable, CustomStringConvertib
         guard let y = num(0..<4), let mo = num(4..<6), let d = num(6..<8),
               let h = num(9..<11), let mi = num(11..<13), let se = num(13..<15) else { return nil }
         var rest = Array(chars[15...])
-        if rest.first == "." { rest = Array(rest.drop(while: { $0 == "." || $0.isNumber })) }
+        if rest.first == "." {
+            rest.removeFirst()
+            guard rest.first?.isNumber == true else { return nil }
+            rest = Array(rest.drop(while: \.isNumber))
+        }
         var offset: Int?
-        if rest.first == "Z" {
+        if rest == ["Z"] {
             offset = 0
         } else if let sign = rest.first, sign == "+" || sign == "-" {
-            let digits = rest.dropFirst().filter(\.isNumber)
-            if digits.count >= 4, let hh = Int(String(digits.prefix(2))), let mm = Int(String(digits.dropFirst(2).prefix(2))) {
-                offset = (hh * 3600 + mm * 60) * (sign == "-" ? -1 : 1)
-            }
+            if rest.count == 6, rest[3] == ":" { rest.remove(at: 3) }
+            let digits = rest.dropFirst()
+            guard digits.count == 4, digits.allSatisfy(\.isNumber),
+                  let hh = Int(String(digits.prefix(2))), hh < 24,
+                  let mm = Int(String(digits.suffix(2))), mm < 60 else { return nil }
+            offset = (hh * 3600 + mm * 60) * (sign == "-" ? -1 : 1)
+        } else if !rest.isEmpty {
+            return nil
         }
         let t = CaptureTime(year: y, month: mo, day: d, hour: h, minute: mi, second: se, utcOffset: offset)
         return t.isPlausible ? t : nil
@@ -118,7 +136,9 @@ public struct CaptureTime: Sendable, Hashable, Comparable, CustomStringConvertib
         if let o = offset?.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0"))),
            let sign = o.first, sign == "+" || sign == "-" {
             let f = o.dropFirst().split(separator: ":")
-            if f.count == 2, let hh = Int(f[0]), let mm = Int(f[1]) { off = (hh * 3600 + mm * 60) * (sign == "-" ? -1 : 1) }
+            if f.count == 2, let hh = Int(f[0]), (0...23).contains(hh), let mm = Int(f[1]), (0...59).contains(mm) {
+                off = (hh * 3600 + mm * 60) * (sign == "-" ? -1 : 1)
+            }
         }
         let t = CaptureTime(year: y, month: mo, day: d, hour: h, minute: mi, second: se, utcOffset: off)
         return t.isPlausible ? t : nil
@@ -144,12 +164,13 @@ public enum ImportDay {
     public static func parse(_ s: String, now: Date = Date()) -> String? {
         switch s.lowercased() {
         case "today": return today(now)
-        case "yesterday": return today(now.addingTimeInterval(-86_400))
+        case "yesterday": return Calendar(identifier: .gregorian).date(byAdding: .day, value: -1, to: now).map { today($0) }
         default: break
         }
-        let f = s.split(separator: "-")
+        let f = s.split(separator: "-", omittingEmptySubsequences: false)
         guard f.count == 3, f[0].count == 4, let y = Int(f[0]), let m = Int(f[1]), let d = Int(f[2]),
-              (1990...2100).contains(y), (1...12).contains(m), (1...31).contains(d) else { return nil }
+              f.allSatisfy({ $0.allSatisfy(\.isNumber) }),
+              CaptureTime(year: y, month: m, day: d).isPlausible else { return nil }
         return String(format: "%04d-%02d-%02d", y, m, d)
     }
 

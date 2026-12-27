@@ -6,7 +6,31 @@
 //   ~/Pictures/Dial In/.incoming/…                 downloads in progress (resumable .part files)
 //
 // On iOS the root is the app's Documents/Dial In. Platform-neutral.
+import CryptoKit
+import Darwin
 import Foundation
+
+// A name from a camera, a provider or a saved manifest is exactly one component.
+// Keep user-selected roots (including mounted libraries) separate from these names.
+enum ImportPath {
+    static func check(_ name: String) throws {
+        guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\\"),
+              !name.utf8.contains(0), name.lowercased() != "manifest.json" else {
+            throw ImportError.invalid("Expected a single photo name or day folder.")
+        }
+    }
+
+    static func checkNode(_ url: URL, directory: Bool = false) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT { return }
+            throw ImportError.invalid("Cannot inspect \(url.lastPathComponent).")
+        }
+        guard info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else {
+            throw ImportError.invalid("Unexpected file type for \(url.lastPathComponent).")
+        }
+    }
+}
 
 /// One day folder's record of what was imported. Written as `manifest.json` next to the photos.
 public struct ImportManifest: Codable, Sendable, Equatable {
@@ -86,10 +110,18 @@ public actor ImportLibrary {
     public nonisolated var incoming: URL { root.appendingPathComponent(".incoming", isDirectory: true) }
 
     public func manifest(for day: String) throws -> ImportManifest {
+        try ImportPath.check(day)
+        try ImportPath.checkNode(folder(for: day), directory: true)
         let url = manifestURL(for: day)
+        try ImportPath.checkNode(url)
         guard fm.fileExists(atPath: url.path) else { return ImportManifest(day: day) }
         do {
-            return try JSONDecoder().decode(ImportManifest.self, from: Data(contentsOf: url))
+            let manifest = try JSONDecoder().decode(ImportManifest.self, from: Data(contentsOf: url))
+            guard manifest.version == 1, manifest.day == day else {
+                throw ImportError.invalid("Manifest version or day does not match this folder.")
+            }
+            for entry in manifest.files { try ImportPath.check(entry.file) }
+            return manifest
         } catch {
             throw ImportError.invalid("\(url.path) is not a readable manifest (\(error)). Move it aside and run again.")
         }
@@ -106,15 +138,25 @@ public actor ImportLibrary {
 
     /// Decide what to do with `item` in `day`'s folder. Adopting writes the manifest.
     public func status(of item: ImportItem, day: String, route: ImportRoute) throws -> Status {
+        try status(of: item, day: day, route: route, recordAdoption: true)
+    }
+
+    func status(of item: ImportItem, day: String, route: ImportRoute, recordAdoption: Bool) throws -> Status {
+        try ImportPath.check(item.name)
         var m = try manifest(for: day)
         if let e = m.entry(matching: item) { return .already(e) }
         let dir = folder(for: day)
         let target = dir.appendingPathComponent(item.name)
+        try ImportPath.checkNode(target)
         if let size = fileSize(target) {
-            if let want = item.size, want == size {
+            if let want = item.size, want == size, size > 0,
+               item.kind != .jpeg || JPEGCheck.isComplete(target),
+               !m.files.contains(where: { $0.file.caseInsensitiveCompare(item.name) == .orderedSame }) {
                 let e = entry(file: item.name, item: item, size: size, route: route, captured: item.captured)
-                m.files.append(e)
-                try write(m)
+                if recordAdoption {
+                    m.files.append(e)
+                    try write(m)
+                }
                 return .adopted(e)
             }
             return .new(fileName: freeName(for: item.name, in: dir, manifest: m))
@@ -127,14 +169,32 @@ public actor ImportLibrary {
 
     /// Hidden staging path for a download in progress (resumable; same item → same path).
     public func stagingURL(for item: ImportItem) throws -> URL {
+        try ImportPath.check(item.name)
+        try ImportPath.checkNode(incoming, directory: true)
         try fm.createDirectory(at: incoming, withIntermediateDirectories: true)
-        let safeID = item.id.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
-        return incoming.appendingPathComponent("\(safeID)-\(item.size ?? 0)-\(item.name)")
+        // Folder IDs contain whole paths. Do not splice them into a filename or collapse
+        // distinct IDs such as file:a/b and file:a_b onto the same partial transfer.
+        let key = try JSONEncoder().encode([item.id, item.size.map(String.init) ?? "", item.name])
+        let digest = Data(SHA256.hash(data: key)).hexString
+        let ext = (item.name as NSString).pathExtension
+        let url = incoming.appendingPathComponent(digest).appendingPathExtension(ext)
+        try ImportPath.checkNode(url)
+        // A completed transfer left by a cancelled commit may be the only copy.
+        // Keep it and fetch to a fresh path. Only .part files are resumable.
+        if fm.fileExists(atPath: url.path) {
+            return incoming.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+        }
+        try ImportPath.checkNode(url.appendingPathExtension("part"))
+        return url
     }
 
     /// The camera's preview, as `<day>/.thumbs/<name>.jpg`.
     public func saveThumbnail(_ data: Data, for item: ImportItem, day: String) throws -> URL {
+        try ImportPath.check(item.name)
+        try ImportPath.check(day)
+        try ImportPath.checkNode(folder(for: day), directory: true)
         let dir = folder(for: day).appendingPathComponent(".thumbs", isDirectory: true)
+        try ImportPath.checkNode(dir, directory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(item.name + ".jpg")
         try data.write(to: url, options: .atomic)
@@ -144,9 +204,12 @@ public actor ImportLibrary {
     /// Move a finished download into `day` under `fileName`, then record it. Returns the final URL and entry.
     public func commit(staged: URL, item: ImportItem, fileName: String, day: String, captured: CaptureTime?,
                        route: ImportRoute, camera: String?) throws -> (URL, ImportManifest.Entry) {
+        try ImportPath.check(item.name)
+        try ImportPath.check(fileName)
+        try ImportPath.checkNode(staged)
+        var m = try manifest(for: day)
         let dir = folder(for: day)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        var m = try manifest(for: day)
         var name = fileName
         var dest = dir.appendingPathComponent(name)
         if fm.fileExists(atPath: dest.path) {
@@ -180,8 +243,6 @@ public actor ImportLibrary {
     /// Prune entries from `day`'s manifest whose files are no longer on disk. Returns the number of entries removed.
     @discardableResult
     public func reconcile(day: String) throws -> Int {
-        let url = manifestURL(for: day)
-        guard fm.fileExists(atPath: url.path) else { return 0 }
         var m = try manifest(for: day)
         let dir = folder(for: day)
         let before = m.files.count
@@ -213,6 +274,8 @@ public actor ImportLibrary {
 
     private func write(_ m: ImportManifest) throws {
         var m = m
+        try ImportPath.check(m.day)
+        try ImportPath.checkNode(folder(for: m.day), directory: true)
         m.files.sort { ($0.captured ?? "", $0.file) < ($1.captured ?? "", $1.file) }
         try fm.createDirectory(at: folder(for: m.day), withIntermediateDirectories: true)
         let enc = JSONEncoder()
@@ -261,9 +324,19 @@ final class PartialFile {
         partURL = destination.appendingPathExtension("part")
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-        if !fm.fileExists(atPath: partURL.path) { fm.createFile(atPath: partURL.path, contents: nil) }
-        handle = try FileHandle(forUpdating: partURL)
+        try ImportPath.checkNode(destination)
+        guard !fm.fileExists(atPath: destination.path), total.map({ $0 >= 0 }) ?? true else {
+            throw ImportError.invalid("Expected a new download path and a nonnegative size.")
+        }
+        let fd = open(partURL.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { throw ImportError.invalid("Could not open partial transfer.") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+              flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            throw ImportError.invalid("Partial transfer is busy or not a standalone file.")
+        }
+        handle = file
         let size = Int(try handle.seekToEnd())
         let keep = (total.map { size <= $0 } ?? true) ? size / 512 * 512 : 0
         try handle.truncate(atOffset: UInt64(keep))
@@ -279,15 +352,31 @@ final class PartialFile {
     }
 
     func truncate(to offset: Int) throws {
+        guard (0...length).contains(offset) else { throw ImportError.invalid("Invalid partial transfer offset.") }
         try handle.truncate(atOffset: UInt64(offset))
         try handle.seek(toOffset: UInt64(offset))
         length = offset
     }
 
+    private var ownsPartial: Bool {
+        var current = stat(), opened = stat()
+        return fstat(handle.fileDescriptor, &opened) == 0 && lstat(partURL.path, &current) == 0
+            && current.st_dev == opened.st_dev && current.st_ino == opened.st_ino && current.st_nlink == 1
+    }
+
+    func discard() {
+        if ownsPartial { _ = unlink(partURL.path) }
+        close()
+    }
+
     func finish() throws {
         try handle.synchronize()
+        guard ownsPartial else { throw ImportError.invalid("The partial transfer changed during download.") }
+        // Hold the advisory lock through publication and refuse to replace an existing destination.
+        guard renamex_np(partURL.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw ImportError.invalid("Could not finalize transfer. Check the destination and retry.")
+        }
         try handle.close()
-        try FileManager.default.moveItem(at: partURL, to: destination)
     }
 
     func close() { try? handle.close() }
@@ -297,7 +386,7 @@ final class PartialFile {
 /// photo and is not one", fuji-bridge docs/DEVELOPMENT.md).
 public enum JPEGCheck {
     public static func isComplete(_ url: URL) -> Bool {
-        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        guard (try? ImportPath.checkNode(url)) != nil, let h = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? h.close() }
         guard let head = try? h.read(upToCount: 2), head == Data([0xFF, 0xD8]),
               let end = try? h.seekToEnd(), end >= 4 else { return false }
@@ -319,7 +408,10 @@ public enum OriginalJPEG {
     /// Download to a private staging file, validate, then publish atomically. An interrupted copy never becomes
     /// an original. Existing valid originals are reused; an invalid old copy is retained under a quarantine name.
     public static func download(_ item: ImportItem, from camera: FujiWifiCamera, to destination: URL) async throws {
+        try ImportPath.checkNode(destination)
         if isValid(destination, expectedSize: item.size) { return }
+        var original = stat()
+        let replacing = lstat(destination.path, &original) == 0
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".original-\(UUID().uuidString).jpg")
@@ -334,7 +426,14 @@ public enum OriginalJPEG {
             guard isValid(staging, expectedSize: item.size) else {
                 throw ImportError.invalid("The full-size photo did not arrive completely. Try downloading it again.")
             }
+            try ImportPath.checkNode(destination)
             if fm.fileExists(atPath: destination.path) {
+                var current = stat()
+                guard replacing, lstat(destination.path, &current) == 0,
+                      original.st_dev == current.st_dev, original.st_ino == current.st_ino,
+                      !isValid(destination, expectedSize: item.size) else {
+                    throw ImportError.invalid("The destination changed while downloading. Check the original before retrying.")
+                }
                 try fm.moveItem(at: destination, to: destination.appendingPathExtension("incomplete-\(UUID().uuidString)"))
             }
             try fm.moveItem(at: staging, to: destination)

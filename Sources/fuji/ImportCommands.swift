@@ -59,6 +59,44 @@ enum ImportCLI {
         var verbose: Bool { flags.contains("--verbose") }
         func int(_ k: String) -> Int? { values[k].flatMap { Int($0) } }
         func seconds(_ k: String, _ d: Int) -> Duration { .seconds(int(k) ?? d) }
+
+        // Validate the entire request before opening a device, joining Wi-Fi or asking for Photos access.
+        @MainActor func validate() throws {
+            var allowed: Set<String> = ["--verbose", "--all", "--dry-run", "--reimport", "--no-raw",
+                                        "--movies", "--no-thumbs", "--thumbs-only", "--dest", "--since",
+                                        "--last", "--limit", "--timeout", "--catalog"]
+            switch command {
+            case "import-wifi":
+                allowed.formUnion(["--ssid", "--password", "--interface", "--host", "--port", "--name",
+                                   "--client-state", "--function", "--local-ip", "--rehearse", "--pair",
+                                   "--no-join", "--keep-network", "--include-secrets"])
+            case "import-usb": allowed.insert("--ptp")
+            case "import-photos": allowed.formUnion(["--model", "--deep"])
+            default: break
+            }
+            guard flags.union(values.keys).isSubset(of: allowed),
+                  positional.count == (command == "import-folder" ? 1 : 0) else {
+                throw ImportError.invalid("Unexpected argument for \(command).\n\(ImportCLI.usage)")
+            }
+            guard !(flags.contains("--all") && values["--since"] != nil),
+                  !(flags.contains("--no-thumbs") && flags.contains("--thumbs-only")) else {
+                throw ImportError.invalid("Conflicting import options.")
+            }
+            for key in ["--limit", "--last", "--timeout", "--catalog", "--port", "--function", "--client-state"] where values[key] != nil {
+                let bounds: ClosedRange<Int> = switch key {
+                case "--port": 1...65535
+                case "--function", "--client-state": 0...65535
+                case "--timeout", "--catalog": 1...86400
+                default: 1...Int.max
+                }
+                guard let n = int(key), bounds.contains(n) else {
+                    throw ImportError.invalid("Invalid number for \(key).")
+                }
+            }
+            if let ip = values["--local-ip"], FujiPTPIP.ipv4(ip) == nil {
+                throw ImportError.invalid("--local-ip requires an IPv4 address.")
+            }
+        }
     }
 
     static func run(_ argv: [String]) async throws {
@@ -67,6 +105,8 @@ enum ImportCLI {
             print(usage)
             return
         }
+        try a.validate()
+        _ = try options(a)
         switch a.command {
         case "import-usb": try await usb(a)
         case "import-wifi": try await wifi(a)
@@ -230,7 +270,6 @@ enum ImportCLI {
             } else {
                 rejoin = nil
             }
-            if let ip = a.values["--local-ip"], FujiPTPIP.ipv4(ip) == nil { throw ImportError.invalid("--local-ip \(ip) isn't an IPv4 address") }
             let config = FujiWifiCamera.Config(transport: .init(host: host, port: port, clientName: name, localIP: a.values["--local-ip"]),
                                                clientState: a.int("--client-state") ?? FujiWifiProp.clientStateGallery)
             let cam = FujiWifiCamera(config: config, log: say, prompt: { print("  → \($0)") }, rejoin: rejoin)
