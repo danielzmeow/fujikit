@@ -11,34 +11,41 @@
   <link rel="stylesheet" href="paper.css">
   <script defer src="edition.js"></script>
 </head>
-<body>
+<body class="darkroom">
 <a href="#main" class="skip">Skip to the edit</a>
 <header>
   <a class="wordmark" href="./" aria-label="FujiKit home">
     <svg aria-hidden="true" viewBox="0 0 56 40" width="49" height="35" fill="currentColor"><path d="M0 38 14 2h10L10 38zm15 0L29 2h10L25 38zm15 0L44 2h10L40 38z"/></svg>
     FujiKit
   </a>
-  <nav aria-label="Main"><a href="./">Toolkit</a><a href="recipes/">Recipes</a><a href="#cameras">Cameras</a><a href="https://github.com/maam00/fujikit">GitHub ↗</a></nav>
+  <nav aria-label="Main"><a href="./">Toolkit</a><a href="recipes/">Recipes</a><a href="#cameras">How to edit</a><a href="https://github.com/maam00/fujikit">GitHub ↗</a></nav>
 </header>
 <main id="main">
   <section class="hero" aria-labelledby="intro">
     <div class="opening">
-      <p class="kicker">Darkroom &nbsp; / &nbsp; Mac reference app</p>
-      <h1 id="intro">One shoot.<br><em>Three ways</em><br>to share it.</h1>
-      <p class="deck">Turn a folder of photos into a magazine, a carousel and Stories. With an X100VI, you can also send RAW files back to the camera for its own film simulations.</p>
-      <a class="download" href="https://github.com/maam00/fujikit/releases/tag/v0.7.1">Get the Mac preview <span aria-hidden="true">↗</span></a>
-      <p class="small">Apple silicon · macOS 15+ · Free and open source<br>Ad hoc signed. macOS may block this preview. <a href="https://github.com/maam00/fujikit/blob/main/Apps/Darkroom/PACKAGING.md">Install guide</a></p>
+      <p class="kicker">Darkroom for Mac</p>
+      <h1 id="intro">One shoot,<br><em>three ways.</em></h1>
+      <p class="deck">Make a magazine, a carousel and Stories from the same photographs. Edit locally on your Mac or use an X100VI to develop your RAWs first.</p>
+      <div class="actions"><a class="download" href="https://github.com/maam00/fujikit/releases/tag/v0.7.1">Get Darkroom <span aria-hidden="true">↗</span></a><a class="secondary" href="demo/Magazine.pdf">Sample PDF <span aria-hidden="true">↗</span></a></div>
+      <p class="small">Free preview · Apple silicon · macOS 15+<br>Ad hoc signed. macOS may block it. <a href="https://github.com/maam00/fujikit/blob/main/Apps/Darkroom/PACKAGING.md">Install&nbsp;guide</a></p>
     </div>
-    <figure aria-labelledby="title">
+    <figure class="edition" aria-labelledby="title">
       <div id="formats" role="group" aria-label="Show a format" hidden>
         <button type="button" data-mode="source" aria-pressed="false">Original</button>
         <button type="button" data-mode="spread" aria-pressed="true">Magazine</button>
         <button type="button" data-mode="carousel" aria-pressed="false">Carousel</button>
         <button type="button" data-mode="story" aria-pressed="false">Story</button>
       </div>
-      <a id="page" href="demo/spreads/print-3.jpg" aria-label="Open the full-size example">
+      <a id="page" href="demo/spreads/print-3.jpg" aria-label="Open the full-size example" aria-describedby="caption">
         <img id="proof" src="demo/spreads/print-3.jpg" alt="A magazine page with turquoise shoals seen from orbit" fetchpriority="high">
       </a>
+      <div class="picks" role="group" aria-label="Select a photograph from the edit" hidden>
+        <button type="button" aria-label="Repeating sand ridges" aria-pressed="false"><img src="demo/photographs/iss022e005258.jpg" alt=""></button>
+        <button type="button" aria-label="Clouds over blue water" aria-pressed="false"><img src="demo/photographs/iss036e032513.jpg" alt=""></button>
+        <button type="button" aria-label="Mountains at dusk" aria-pressed="false"><img src="demo/photographs/iss037e026714.jpg" alt=""></button>
+        <button type="button" aria-label="Turquoise banks" aria-pressed="true"><img src="demo/photographs/iss039e012272.jpg" alt=""></button>
+        <button type="button" aria-label="Snow behind clouds" aria-pressed="false"><img src="demo/photographs/iss039e012534.jpg" alt=""></button>
+      </div>
       <div class="legend">
         <div><h2 id="title">Earth from orbit</h2>
         <p aria-live="polite" id="caption">Spread 3 of 4 · Turquoise banks</p></div>
@@ -47,13 +54,13 @@
           <button type="button" id="next" aria-label="Next example">→</button>
         </div>
       </div>
-      <figcaption>Eight NASA archive JPEGs, five Darkroom picks. This example shows the layout without camera processing.
-        <a href="demo/Magazine.pdf">Open the full PDF</a> · <a href="demo/photographs/CREDITS.txt">Photo credits</a>
+      <figcaption>Eight NASA archive JPEGs, five Darkroom picks. These layouts use the original JPEGs without camera processing.
+        <a href="demo/photographs/CREDITS.txt">Photo credits</a>
       </figcaption>
     </figure>
   </section>
-  <div class="contact">
-    <p class="kicker">The original eight</p>
+  <details class="contact">
+    <summary>Browse all eight original photographs</summary>
     <div class="strip" aria-label="Original photographs from the NASA archive">
       <a href="demo/photographs/iss007e08259.jpg"><img loading="lazy" src="demo/photographs/iss007e08259.jpg" alt="Dust across the coast"></a>
       <a href="demo/photographs/iss022e005258.jpg"><img loading="lazy" src="demo/photographs/iss022e005258.jpg" alt="Repeating sand ridges"></a>
@@ -65,9 +72,9 @@
       <a href="demo/photographs/iss039e012534.jpg"><img loading="lazy" src="demo/photographs/iss039e012534.jpg" alt="Snow behind clouds"></a>
     </div>
     <p class="small">Open Darkroom and choose <strong>Try a sample shoot</strong> to edit these same photographs on your Mac. Your picks may vary. <a href="demo/edit.json">See this edit’s file list</a>.</p>
-  </div>
+  </details>
   <section id="cameras" class="chapter">
-    <div><p class="kicker">01 &nbsp; / &nbsp; Editing</p><h2>Start with<br>your photos.</h2></div>
+    <div><p class="kicker">Getting started</p><h2>Start with <br>your photos.</h2></div>
     <div class="rows">
       <details open><summary>I have JPEGs or PNGs</summary>
         <p>Choose <strong>Photo folder → Existing JPEGs → Make my edition</strong>. Darkroom creates a new folder with full-size picks, a PDF, 4:5 carousel frames and 9:16 Stories. Swap photos and choose <strong>Remake</strong> to keep a second version.</p>
@@ -87,12 +94,14 @@
     </div>
   </section>
   <section class="chapter" id="developers">
-    <div><p class="kicker">02 &nbsp; / &nbsp; Open source</p><h2>Make a look.<br>Build an app.</h2></div>
+    <div><p class="kicker">Developers</p><h2>Make a look. <br>Build an app.</h2></div>
     <div class="rows">
       <a class="row" href="recipes/">Build or check a recipe <span>↗</span></a>
       <p>Edit a preset here in the browser. Save its JSON, then choose <strong>Looks → Use plan or recipe JSON</strong> in Darkroom. The browser checks the format. Camera support depends on your model.</p>
       <a class="row" href="https://github.com/maam00/fujikit/tree/main/examples/SDKStarter">Run the Swift starter <span>↗</span></a>
       <p>Try a backup, slot edit and restore on a simulated camera. The Swift package targets macOS 15 and iOS 18 with no third-party dependencies.</p>
+      <a class="row" href="https://maam00.github.io/fujikit/lab/">Open the browser lab <span>↗</span></a>
+      <p>Inspect a recipe backup or rehearse a RAW batch with a virtual X100VI. Simulated outputs are placeholders.</p>
       <a class="row" href="https://github.com/maam00/fujikit#quickstart-macos-cli">Use the command line <span>↗</span></a>
       <p><code>brew install maam00/tap/fuji</code></p>
     </div>

@@ -2,70 +2,140 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
   <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Build and check Fujifilm film recipes for Darkroom. Compare X100VI base simulations, edit settings and save JSON in your browser.">
   <title>Recipe Exchange · FujiKit</title>
   <link rel="stylesheet" href="recipes.css">
   <script defer src="exchange.js"></script>
   <script defer src="builder.js"></script>
 </head>
 <body>
-  <header>
-    <a class="home" href="../">← FujiKit</a>
+  <a class="skip" href="#main">Skip to recipes</a>
+  <header class="frame">
+    <a class="wordmark" href="../" aria-label="FujiKit home">
+      <svg aria-hidden="true" viewBox="0 0 56 40" width="40" height="29" fill="currentColor"><path d="M0 38 14 2h10L10 38zm15 0L29 2h10L25 38zm15 0L44 2h10L40 38z"/></svg>FujiKit
+    </a>
     <nav aria-label="Reference">
-      <a href="https://github.com/maam00/fujikit/blob/main/docs/RECIPE-EXCHANGE.md">Format guide</a>
-      <a href="https://github.com/maam00/fujikit/tree/main/Apps/Darkroom">Darkroom</a>
+      <a href="https://maam00.github.io/fujikit/lab/">Browser lab</a>
+      <a href="../darkroom.html">Darkroom</a>
+      <a href="https://github.com/maam00/fujikit/blob/main/docs/RECIPE-EXCHANGE.md">Format guide ↗</a>
     </nav>
   </header>
-  <main>
-    <p class="eyebrow">FujiKit &nbsp; / &nbsp; Recipe Exchange v1</p>
-    <h1>Make a camera recipe.</h1>
-    <p class="intro">Start with a look, adjust its settings and save the JSON for Darkroom. Everything runs in this tab. Your recipes stay on this device.</p>
+
+  <main id="main">
     <noscript>Enable JavaScript to edit or check recipes locally.</noscript>
     <div id="tool" hidden>
-      <div class="modes" role="group" aria-label="Recipe mode">
-        <button id="create" type="button" aria-pressed="true">Build a recipe</button>
-        <button id="check" type="button" aria-pressed="false">Check existing JSON</button>
-      </div>
-      <div class="workbench">
-        <form id="builder" autocomplete="off" spellcheck="false">
-          <div class="starter">
-            <label for="preset">Starting recipe</label>
-            <div class="row">
-              <select id="preset" aria-describedby="preset-help"></select>
-              <button type="button" id="reset">Reset</button>
+      <div class="frame">
+        <div class="mast">
+          <h1>Recipe <em>Exchange</em></h1>
+          <div class="modes" role="group" aria-label="Recipe mode">
+            <button id="create" type="button" aria-pressed="true">Edit recipe</button>
+            <button id="check" type="button" aria-pressed="false">Check JSON</button>
+          </div>
+        </div>
+        <div class="workbench">
+          <div class="proof">
+            <div class="switcher" id="switcher">
+              <div class="toggle" role="group" aria-label="Review recipe">
+                <button id="photo-tab" aria-pressed="true" type="button">Reference</button>
+                <button id="json-tab" aria-pressed="false" type="button">JSON</button>
+              </div>
+              <div class="browse" id="browse">
+                <button type="button" id="prev" aria-label="Previous film simulation">
+                  <svg width="23" height="16" viewBox="0 0 23 16" fill="none" aria-hidden="true"><path d="M22 8H2m7-7L2 8l7 7" stroke="currentColor" stroke-width="1.5"/></svg>
+                </button>
+                <span class="series" id="index"></span>
+                <button type="button" id="next" aria-label="Next film simulation">
+                  <svg width="23" height="16" viewBox="0 0 23 16" fill="none" aria-hidden="true"><path d="M1 8h20m-7-7 7 7-7 7" stroke="currentColor" stroke-width="1.5"/></svg>
+                </button>
+              </div>
             </div>
-            <p id="preset-help" class="note">Changing the starting recipe replaces your edits.</p>
-            <a class="jump" href="#result-heading">Skip to download ↓</a>
+            <figure id="reference">
+              <div id="stage" aria-busy="true">
+                <div id="split" hidden>
+                  <div class="split-line" aria-hidden="true">
+                    <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+                      <circle cx="18" cy="18" r="17.5" fill="var(--paper)" stroke="var(--ink)"/>
+                      <path d="m14 13-5 5 5 5m8-10 5 5-5 5" stroke="var(--ink)" stroke-width="1.6"/>
+                    </svg>
+                  </div>
+                  <input id="wipe" type="range" min="0" max="100" value="50" aria-label="Percentage of image showing the camera Provia JPEG" aria-describedby="disclaimer">
+                </div>
+              </div>
+              <figcaption>
+                <div class="caption">
+                  <span id="film" aria-live="polite"></span>
+                  <button id="original" type="button" aria-pressed="false">
+                    <svg viewBox="0 0 20 16" width="20" height="16" aria-hidden="true"><path fill="currentColor" d="M0 2h8v12H0zm12 0h8v12h-8zM10 0v16" /><path fill="var(--paper)" d="M13.5 3.5h5v9h-5z"/></svg>
+                    <span>Compare</span>
+                  </button>
+                </div>
+                <p id="disclaimer" class="note">Approximate base film only. Adjustments won’t change this photo.</p>
+                <p class="credits">X100VI · <a href="https://raw.pixls.us/getfile.php/7300/exif/DSCF0074.RAF.exif.txt">Sample 7300</a> (CC0) · <a href="https://github.com/pch/rawmakase/pull/1458">RAWmakase measurements</a></p>
+              </figcaption>
+            </figure>
+            <div id="text-view" hidden>
+              <pre id="preview" aria-label="Recipe JSON" tabindex="0"></pre>
+              <p id="invalid" class="note" hidden>Fix the highlighted setting to see the JSON for this recipe.</p>
+            </div>
+            <section id="inspector" hidden aria-labelledby="result-heading">
+              <h2 id="result-heading">File contents</h2>
+              <p id="summary" class="note"></p>
+              <div id="contents"></div>
+              <p id="extract-help" class="note" hidden>Editing a copy keeps the original JSON intact. The editor takes one look at a time and leaves plan instructions in the source file.</p>
+            </section>
           </div>
-          <div id="fields"></div>
-        </form>
-        <section id="checker" hidden>
-          <h2><label for="pasted">Paste recipe JSON</label></h2>
-          <p id="paste-help">Check one recipe, a list, a day plan or a moment plan. Up to seven looks and 1 MiB. Downloads keep the text in this field.</p>
-          <textarea id="pasted" rows="22" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="paste-help status"></textarea>
-          <button id="example" type="button">Use example pack</button>
-        </section>
-        <section class="result" aria-labelledby="result-heading">
-          <h2 id="result-heading" tabindex="-1">Your recipe</h2>
-          <p id="status" role="status" aria-atomic="true"></p>
-          <div class="actions">
-            <button id="download" class="primary" type="button">Download JSON ↓</button>
-            <button id="copy" type="button">Copy JSON</button>
+
+          <form id="builder" autocomplete="off" spellcheck="false">
+            <div class="starter">
+              <div>
+                <label for="preset" class="overline">Starting recipe</label>
+                <select id="preset" aria-describedby="preset-help"></select>
+              </div>
+              <button type="button" id="reset" class="link">Reset edits</button>
+              <p id="preset-help" class="note">Switch freely. Your edits stay in this tab.</p>
+            </div>
+            <div id="fields"></div>
+          </form>
+          <section id="checker" hidden aria-labelledby="paste-label">
+            <div class="row">
+              <label for="pasted" id="paste-label">Recipe JSON</label>
+              <input id="file" type="file" accept=".json,application/json" hidden>
+              <button id="open" type="button" class="link">Open file</button>
+              <button id="example" type="button" class="link">Try a sample</button>
+            </div>
+            <p id="paste-help" class="note">Paste or drop a recipe, list, day plan or moment plan. Up to seven looks and 1 MiB. Your file stays in this tab.</p>
+            <textarea id="pasted" placeholder="Paste JSON here" rows="18" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="paste-help status"></textarea>
+            <p class="note">Copy and download use the text in this field. Validation checks the file format. The camera and exposure determine which settings apply.</p>
+          </section>
+        </div>
+        <details class="help">
+          <summary>How to use your recipe in Darkroom</summary>
+          <p>Download the JSON. In <a href="../darkroom.html">Darkroom</a>, open <strong>Camera looks</strong>, choose <strong>Looks</strong> and select your file. To develop a RAF on the camera, connect an X100VI.</p>
+          <p>The editor changes look settings only. The camera model and original exposure determine which settings can be applied.</p>
+        </details>
+      </div>
+
+      <div class="dock">
+        <div class="frame actions">
+          <div class="result">
+            <p id="status" role="status" aria-atomic="true"></p>
+            <p id="feedback" role="status" aria-atomic="true"></p>
           </div>
-          <p id="feedback" role="status" aria-atomic="true"></p>
-          <pre id="preview" aria-label="Recipe JSON" tabindex="0"></pre>
-          <h3>Use it in Darkroom</h3>
-          <p>Choose <strong>Camera looks</strong>, then <strong>Looks</strong> and select your JSON file. Developing a RAF requires a connected X100VI.</p>
-          <p class="note">This checks the file format. The camera and the original exposure determine which settings can be applied.</p>
-        </section>
+          <button id="copy" class="link" type="button">Copy JSON</button>
+          <button id="download" class="primary" type="button">
+            Download JSON
+            <svg aria-hidden="true" width="17" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 1v11m-5-5 5 5 5-5M1 15v2h16v-2" stroke="currentColor" stroke-width="1.5"/></svg>
+          </button>
+        </div>
       </div>
     </div>
   </main>
-  <footer>
-    <a href="../">← Back to FujiKit</a>
+  <footer class="frame">
+    <span>Recipe Exchange v1 · Edited locally</span>
     <a href="https://github.com/maam00/fujikit/blob/main/conformance/recipe-v1/schema.json">JSON Schema ↗</a>
   </footer>
 </body>
