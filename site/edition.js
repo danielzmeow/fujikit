@@ -14,6 +14,8 @@
   const proof = byId('proof');
   const page = byId('page');
   const arrows = document.querySelector('.arrows');
+  const picks = document.querySelector('.picks');
+  const thumbs = [...picks.querySelectorAll('button')];
   let i = 3, mode = 'spread';
 
   function draw() {
@@ -26,6 +28,9 @@
     const book = mode === 'spread';
     const label = book && spread === 2 ? 'Blue water and mountains at dusk' : title;
     const description = names[mode] + ' ' + (book ? spread : i + 1) + ' of ' + (book ? 4 : 5) + ' · ' + label;
+    thumbs.forEach((thumb, index) => {
+      thumb.setAttribute('aria-pressed', String(index === i));
+    });
     proof.alt = description;
     proof.src = page.href = 'demo/' + paths[mode];
     byId('caption').textContent = description;
@@ -41,6 +46,26 @@
   for (const button of buttons) {
     button.addEventListener('click', () => { mode = button.dataset.mode; draw(); });
   }
+  thumbs.forEach((thumb, index) => {
+    thumb.addEventListener('click', () => {
+      i = index;
+      draw();
+    });
+  });
+  let touch;
+  page.addEventListener('touchstart', event => {
+    touch = event.touches.length === 1 ? event.touches[0] : undefined;
+  }, { passive: true });
+  page.addEventListener('touchend', event => {
+    if (!touch || event.touches.length || !event.changedTouches.length) return;
+    const end = event.changedTouches[0];
+    const dx = end.clientX - touch.clientX;
+    const dy = end.clientY - touch.clientY;
+    touch = undefined;
+    if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 2) return;
+    if (event.cancelable) event.preventDefault();
+    step(dx < 0 ? 1 : -1);
+  }, { passive: false });
   byId('back').addEventListener('click', () => step(-1));
   byId('next').addEventListener('click', () => step(1));
   document.querySelector('figure').addEventListener('keydown', event => {
@@ -50,6 +75,6 @@
       step(event.key === 'ArrowLeft' ? -1 : 1);
     }
   });
-  controls.hidden = arrows.hidden = false;
+  controls.hidden = arrows.hidden = picks.hidden = false;
   draw();
 })();
