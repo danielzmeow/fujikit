@@ -28,9 +28,7 @@ try {
   )[0]
   for (const { path } of packed.files) {
     if (
-      !/^(?:dist\/[a-z-]+\.(?:js|d\.ts)|dist\/FujiKit-Lab\.html|demo\/(?:lab\.(?:js|css)|index\.html)|LICENSE|THIRD_PARTY_NOTICES\.md|README\.md|package\.json)$/.test(
-        path
-      )
+      !/^(?:dist\/[a-z-]+\.(?:js|d\.ts)|LICENSE|THIRD_PARTY_NOTICES\.md|README\.md|package\.json)$/.test(path)
     ) {
       throw Error('Unexpected package member: ' + path)
     }

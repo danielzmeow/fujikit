@@ -30,6 +30,22 @@ try {
       await page.screenshot({ path: process.env.SHOT + '-' + suffix + '.png', fullPage: true })
   }
 
+  assert.equal(await page.locator('#preview').evaluate((img) => img.naturalWidth), 520)
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.locator('#name').textContent(), 'Acros')
+  await page.keyboard.press('ArrowLeft')
+  await page.click('#compare')
+  assert.equal(await page.locator('#wipe').isVisible(), false)
+  await page.click('#compare')
+  await page.locator('#wipe').press('End')
+  assert.equal(await page.locator('#wipe').inputValue(), '100')
+  await page.locator('#wipe').press('Home')
+  await page.locator('#wipe').press('PageUp')
+  await page.locator('#wipe').press('PageUp')
+  await page.locator('#wipe').press('PageUp')
+  await page.locator('#wipe').press('PageUp')
+  await screenshot('recipe')
+  await page.click('[data-view=usb]')
   for (const [fault, result] of [
     ['normal', 'verified and restored'],
     ['cursor', 'did not select'],
@@ -43,9 +59,11 @@ try {
     await page.waitForFunction((s) => document.querySelector('#report').textContent.includes(s), result)
     assert.equal(await page.locator('#report').getAttribute('class'), fault === 'normal' ? 'good' : 'bad')
   }
+  await page.click('[data-view=batch]')
   await page.click('#run')
   await page.locator('#results.good').waitFor()
   assert.match(await page.locator('#results').textContent(), /6 simulated/)
+  await page.click('[data-view=usb]')
   await page.selectOption('#fault', 'normal')
   await page.click('#test')
   await page.locator('#report.good').waitFor()
@@ -54,6 +72,7 @@ try {
     const [event] = await Promise.all([page.waitForEvent('download'), page.click(selector)])
     return readFile(await event.path())
   }
+  await page.click('[data-view=recipe]')
   const recipe = await download('#export')
   assert.equal(parseArchive(recipe).recipe.film_sim, 'Classic Chrome')
   const original = await download('#backup')
@@ -74,12 +93,18 @@ try {
   })
   await page.locator('#message.bad').waitFor()
   assert.equal(await page.locator('.slot').count(), 7)
+  await page.goto(lab.href + '#simulator')
+  await page.locator('#test').waitFor()
+  assert.ok(await page.locator('#snippet').isVisible())
   await page.click('#reset')
   await page.setViewportSize({ width: 375, height: 812 })
   await page.locator('.slot').nth(2).click()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375)
+  await screenshot('phone')
+  await page.click('[data-view=usb]')
   await page.click('#test')
   await page.locator('#report.good').waitFor()
+  await page.click('[data-view=batch]')
   await page.click('#run')
   await page.locator('#results.good').waitFor()
   await screenshot('mobile')
@@ -116,6 +141,7 @@ try {
   await page.addScriptTag({ content: stub.outputFiles[0].text })
   await page.click('#connect')
   await page.waitForFunction(() => document.getElementById('mode').textContent.includes('Physical'))
+  await page.click('[data-view=batch]')
   await page.setInputFiles('#raw', {
     name: 'bad.RAF',
     mimeType: 'application/octet-stream',

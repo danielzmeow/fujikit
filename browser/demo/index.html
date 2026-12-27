@@ -4,86 +4,107 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<title>FujiKit · Browser lab</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Try a virtual X100VI, compare base film simulations, inspect a Fujifilm backup or develop RAW files with a connected camera. Files stay on this device.">
+<title>FujiKit — Camera lab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%23201e1c' d='M1 1h34v34H1z'/%3E%3Cpath fill='%23f7f5ee' d='M9 8h18v5H15v4h9v5h-9v7H9z'/%3E%3Ccircle cx='27' cy='27' r='3' fill='%23de4a28'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="lab.css">
 </head>
 <body>
-<header><div class="row wrap">
-  <strong class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="6" fill="#183e36"/><path d="M6 8h16M6 13h11M6 18h6" stroke="white" stroke-width="3"/><circle cx="20.5" cy="19" r="2.4" fill="#ec7246"/></svg>FujiKit</strong>
-  <span class="place">Browser lab</span><span class="tag">Developer preview</span>
-</div></header>
-<main class="wrap">
-<section class="intro row">
-  <div><div id="status" class="label">Local session</div>
-    <h1>Recipe workbench</h1>
-    <p>Inspect a backup, test a slot change or develop a batch of RAFs.</p>
-    <div class="row controls">
-      <button id="import" class="main">Import JSON</button><input type="file" id="json" accept=".json,application/json" hidden>
-      <button id="connect">Connect X100VI</button>
-      <button id="reset" class="quiet">Reset demo</button>
-    </div>
+<header class="mast">
+  <div class="mast-inner">
+    <a class="wordmark" href="https://maam00.github.io/fujikit/" aria-label="FujiKit home"><svg aria-hidden="true" viewBox="0 0 56 40" width="40" height="29" fill="currentColor"><path d="M0 38 14 2h10L10 38zm15 0L29 2h10L25 38zm15 0L44 2h10L40 38z"/></svg>FujiKit</a>
+    <span class="edition">Camera lab</span>
+    <nav aria-label="Developer resources">
+      <a href="https://github.com/maam00/fujikit/tree/main/browser">SDK guide ↗</a>
+      <a href="https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/FujiKit-Web.zip">Get the kit ↓</a>
+    </nav>
   </div>
-  <svg class="camera" viewBox="0 0 240 144" fill="none" aria-hidden="true">
-    <g stroke="#183e36" stroke-width="1.7" stroke-linejoin="round">
-      <rect x="26" y="19" width="52" height="10" rx="3" fill="#deded4"/><path d="M32 20v7m5-7v7m5-7v7m5-7v7m5-7v7m5-7v7m5-7v7m5-7v7"/>
-      <rect x="91" y="20" width="42" height="8" rx="3"/><rect x="24" y="25" width="196" height="108" rx="8" fill="#faf9f3"/>
-      <path d="M25 60h194v64H25z" fill="#23493f"/><rect x="176" y="33" width="34" height="20" rx="4" fill="#183e36"/><rect x="181" y="36" width="24" height="14" rx="3" fill="#acc5ae"/>
-      <rect x="87" y="36" width="37" height="11" rx="2" fill="#deded4"/><rect x="31" y="34" width="23" height="13" rx="6" fill="#183e36"/>
-      <circle cx="163" cy="43" r="4" fill="#f27546"/><path d="M32 73h33m-33 4h33m-33 4h33m-33 4h33m-33 4h33" stroke="#bac2b4" stroke-width="1"/>
-      <circle cx="137" cy="91" r="48" fill="#ecebe3"/><circle cx="137" cy="91" r="43" stroke-width="4" stroke-dasharray="1 2"/>
-      <circle cx="137" cy="91" r="38" fill="#183e36"/><circle cx="137" cy="91" r="28" stroke="#9fb8a5"/><circle cx="137" cy="91" r="23" fill="#0f2b26"/>
-      <circle cx="137" cy="91" r="14" fill="#44695d"/><circle cx="129" cy="83" r="6" fill="#dfe6d3" stroke="none"/>
-      <circle cx="73" cy="102" r="6" fill="#ebeae3"/><circle cx="73" cy="102" r="3" fill="#183e36"/>
-    </g>
-  </svg>
-</section>
-<div class="notice" id="message" role="status" aria-live="polite"></div>
-<div class="layout">
-  <section class="card bank">
-    <div class="cardhead row"><h2>Camera slots</h2><span class="label" id="model">X100VI</span></div>
-    <div id="list"></div>
-    <div class="bankfooter"><button id="backup">Download backup</button> <button id="cli" class="quiet">CLI JSON</button></div>
-  </section>
-  <div class="right">
-    <section class="card pad">
-      <div class="row"><div id="slot" class="label"></div><button id="export">Export recipe</button></div>
-      <h2 id="name"></h2>
-      <dl id="details"></dl>
-      <div class="hint" id="loss" hidden></div>
-      <details><summary>View JSON</summary><pre id="code"></pre></details>
-    </section>
-    <section class="card pad">
-      <h2>Test a slot change</h2>
-      <p>This runs on a fresh virtual X100VI. It saves a backup, writes the selected look to C7 and restores the original.</p>
-      <div class="row controls">
-        <select aria-label="Test scenario" id="fault">
-          <option value="normal">Normal write</option>
-          <option value="cursor">Ignored slot selection</option>
-          <option value="dropped">Ignored name change</option>
-          <option value="refused">Refused film simulation</option>
-          <option value="disconnect">Unplugged during write</option>
-          <option value="firmware">Unknown firmware</option>
-        </select>
-        <button id="test" class="main">Run test</button>
-      </div>
-      <output id="report" aria-live="polite"></output>
-      <details id="log" hidden><summary>PTP command log</summary><pre id="commands"></pre></details>
-    </section>
+</header>
+<main>
+<h1 class="sr">Recipe workbench</h1>
+<div class="source">
+  <div class="source-text"><i aria-hidden="true"></i><b id="status">Starting simulator</b><span id="model"></span></div>
+  <div class="tools">
+    <button id="import">Import JSON</button><input type="file" id="json" accept=".json,application/json" hidden>
+    <button id="connect" class="solid">Connect X100VI</button>
   </div>
 </div>
-<section class="card pad batch">
-  <div class="row"><h2>Batch RAW development</h2><span id="mode" class="label">Simulator</span></div>
-  <p id="guide"></p>
-  <div id="looks" class="row"></div>
-  <div class="row controls">
-    <input type="file" accept=".RAF,.raf" id="raw" multiple hidden>
-    <button id="run" class="main">Rehearse batch</button>
-    <button id="stop" hidden>Cancel</button>
-  </div>
-  <output id="results" aria-live="polite"></output>
-</section>
-<footer>Local processing only. The demo never changes real camera recipes. Close other camera apps and use USB RAW CONV./BACKUP RESTORE for a physical connection. Keep the original backup for recovery.</footer>
+<div class="notice" id="message" role="status" aria-live="polite"></div>
+<div id="review" hidden></div>
+<div class="workspace">
+  <aside class="bank">
+    <div class="rail-head"><h2>Camera slots</h2><button id="reset" class="txt">Reset demo</button></div>
+    <div id="list" role="group" aria-label="Select a custom slot"></div>
+    <div class="downloads"><button id="backup">Save backup ↓</button><button id="cli" class="txt" title="Download for offline conversion in the FujiKit CLI">CLI JSON ↓</button></div>
+  </aside>
+  <figure class="photo">
+    <div id="plate">
+      <img id="preview" alt="Base simulation on the X100VI reference photograph" draggable="false">
+      <div id="reveal"><img id="original" alt="Camera Provia JPEG" draggable="false"></div>
+      <div id="split"><span>‹ ›</span></div>
+      <input type="range" min="0" max="100" value="37" id="wipe" aria-label="Reveal camera Provia on the left">
+      <div class="edge"><span>Camera</span><span id="film"></span></div>
+    </div>
+    <figcaption><span id="caption">Base simulation only</span><button id="compare" class="txt" aria-pressed="true">Hide split</button></figcaption>
+  </figure>
+  <article class="desk">
+    <div class="titleline"><span id="slot"></span><div class="arrows"><button id="prev" aria-label="Previous slot">←</button><button id="next" aria-label="Next slot">→</button></div></div>
+    <h2 id="name"></h2>
+    <nav id="tabs" aria-label="Camera tools">
+      <button data-view="recipe" aria-pressed="true">Recipe</button>
+      <button data-view="usb" aria-pressed="false">Test USB</button>
+      <button data-view="batch" aria-pressed="false">Batch RAW</button>
+    </nav>
+    <section id="recipe" aria-label="Recipe">
+      <dl id="details"></dl>
+      <div id="loss" class="hint" hidden></div>
+      <details id="advanced"><summary>More settings</summary><dl id="extra"></dl></details>
+      <details><summary>View JSON</summary><pre id="code"></pre></details>
+      <button id="export" class="solid fill">Export recipe</button>
+    </section>
+    <section id="usb" aria-label="USB simulator" hidden>
+      <h3>Try a slot change</h3>
+      <p>Save a backup, write this look to C7 and verify the restore on a virtual X100VI. Your camera stays untouched.</p>
+      <label for="fault">Simulate</label>
+      <select id="fault">
+        <option value="normal">Normal write</option>
+        <option value="cursor">Ignored slot selection</option>
+        <option value="dropped">Ignored name change</option>
+        <option value="refused">Refused film simulation</option>
+        <option value="disconnect">Unplugged during write</option>
+        <option value="firmware">Unknown firmware</option>
+      </select>
+      <button id="test" class="solid fill">Run test</button>
+      <output id="report" aria-live="polite"></output>
+      <details id="log" hidden><summary id="log-title">PTP command log</summary><pre id="commands"></pre></details>
+      <details id="integration"><summary>Use this simulator in your app</summary><p>Install the <a href="https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/maam00-fujikit-web-0.1.0-preview.1.tgz">npm tarball</a> and pass this USB provider to your existing client. Pick a failure above to change the example.</p><pre id="snippet"></pre><button class="txt" id="copy">Copy TypeScript</button></details>
+    </section>
+    <section id="batch" aria-label="Batch RAW development" hidden>
+      <h3 id="mode">Simulator</h3>
+      <p id="guide"></p>
+      <div id="looks" role="group" aria-label="Choose looks for this batch"></div>
+      <input type="file" accept=".RAF,.raf" id="raw" aria-label="Choose X100VI RAFs" multiple hidden>
+      <div id="count"></div>
+      <button id="run" class="solid fill">Rehearse batch</button>
+      <button id="stop" class="fill" hidden>Cancel</button>
+      <output id="results" aria-live="polite"></output>
+    </section>
+  </article>
+</div>
+<div class="mobile-only downloads"><button id="backup-mobile">Save backup ↓</button><button id="cli-mobile" class="txt">CLI JSON ↓</button></div>
+<footer>
+  <a class="mobile-only" href="https://github.com/maam00/fujikit/tree/main/browser">SDK guide ↗</a>
+  <details><summary>About the photograph</summary>
+    <p>Drag the divider to compare a camera Provia JPEG on the left with a software approximation of the base simulation on the right. Additional recipe settings do not change this reference. Only a connected camera can develop your RAF here.</p>
+    <p>X100VI · <a href="https://raw.pixls.us/getfile.php/7300/exif/DSCF0074.RAF.exif.txt">raw.pixls.us sample 7300</a> · CC0. <a href="https://github.com/pch/rawmakase/pull/1458">RAWmakase measurements</a> · <a href="https://maam00.github.io/fujikit/looks/">Compare 20 looks ↗</a></p>
+  </details>
+  <details><summary>USB setup &amp; privacy</summary>
+    <p>Developer preview. Use desktop Chrome, a data cable and USB RAW CONV./BACKUP RESTORE. Quit other camera software. X100VI firmware 1.10, 1.31 and 1.32 only. Physical browser support awaits verification.</p>
+    <p>Files stay local. Reading a backup moves the edit cursor. Only the simulator changes recipes here. Keep the original backup for recovery.</p>
+  </details>
+  <span>FujiKit Web &nbsp; / &nbsp; Developer preview</span>
+</footer>
 </main>
 <script type="module" src="lab.js"></script>
 </body></html>

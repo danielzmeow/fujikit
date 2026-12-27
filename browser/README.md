@@ -6,16 +6,18 @@ A small TypeScript SDK for browser camera apps. Read a seven-slot X100VI backup,
 
 ## Try it in a minute
 
-Open **FujiKit-Lab.html** in the extracted kit. Choose a look and press **Run test** to exercise a C7 write and restore on a simulator. Choose **Ignored name change** and repeat to see a failed verification. **Rehearse batch** runs three synthetic files through the checked looks. Simulator JPEGs are identical gray placeholders. No camera required.
+[Open the simulator](https://maam00.github.io/fujikit/lab/#simulator) or [download the offline kit](https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/FujiKit-Web.zip) and open **FujiKit-Lab.html**. Choose a look, select **Test USB** and press **Run test** to exercise a C7 write and restore on a simulator. Choose **Ignored name change** and repeat to see a failed verification. Under **Batch RAW**, **Rehearse batch** runs three synthetic files through the checked looks. Simulator JPEGs are identical gray placeholders. No camera required.
+
+Drag across the reference photo to compare the camera's Provia JPEG with a software preview of the selected base simulation. Custom settings are listed separately. The photo stays fixed when you import your own backup. [Image and preview credits](https://github.com/maam00/fujikit/blob/main/browser/THIRD_PARTY_NOTICES.md).
 
 - **Already using a recipe website?** Download a backup from [Alistair's app](https://alistair.sh/fuji), then choose **Import JSON** in the lab. Inspect each slot and export a FujiKit Recipe Archive v2, or export the whole collection to the Swift CLI. Keep your original file.
 - **Building a client?** Run `node starter.mjs` in the extracted kit with Node 22 or newer. It exercises the virtual USB device, slot restore and batch pipeline with zero installation. The kit also includes ESM and TypeScript declarations under `dist/`.
 - **Working in this repository?** From `browser/`, run `npm ci && npm run demo`. The printed URL serves the lab on loopback. `npm run kit` builds an offline zip in `dist/`. This package is independent of SwiftPM and the native CLI.
 
-For an existing project, install the included tarball from disk. This preview has no public npm release.
+For an existing project, install this version directly from the GitHub release. The same npm tarball is included in the offline kit.
 
 ```sh
-npm install ./maam00-fujikit-web-0.1.0-preview.1.tgz
+npm install https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/maam00-fujikit-web-0.1.0-preview.1.tgz
 ```
 
 ## Test your existing WebUSB app

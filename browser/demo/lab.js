@@ -1,3 +1,4 @@
+import { frames } from './frames.js'
 import {
   connect,
   parseBackup,
@@ -57,10 +58,107 @@ function action(id, work, target = 'message', event = 'click') {
       busy = false
       for (const control of controls) control.disabled = wasDisabled.includes(control)
       el('export').disabled = !archive
-      el('run').disabled = !!camera && !el('raw').files.length
+      counts()
+      el('compare').disabled = !frames[current?.settings.d192]
     }
   })
 }
+
+el('original').src = frames[0]
+function updateSplit() {
+  el('plate').style.setProperty('--split', el('wipe').value + '%')
+  el('wipe').setAttribute('aria-valuetext', el('wipe').value + '% camera original')
+}
+el('wipe').oninput = updateSplit
+el('compare').onclick = () => {
+  const single = el('plate').classList.toggle('single')
+  el('compare').setAttribute('aria-pressed', String(!single))
+  el('compare').textContent = single ? 'Compare' : 'Hide split'
+  if (!single && ['0', '100'].includes(el('wipe').value)) {
+    el('wipe').value = 50
+    updateSplit()
+  }
+}
+
+function showView(view) {
+  for (const b of el('tabs').children) {
+    const active = b.dataset.view === view
+    b.setAttribute('aria-pressed', String(active))
+    el(b.dataset.view).hidden = !active
+  }
+}
+for (const b of el('tabs').children) b.onclick = () => showView(b.dataset.view)
+function step(delta, focus = false) {
+  if (!current || busy || !backup.slots.length) return
+  const i = (backup.slots.indexOf(current) + delta + backup.slots.length) % backup.slots.length
+  inspect(backup.slots[i])
+  if (focus) el('list').children[i].focus()
+}
+el('prev').onclick = () => step(-1)
+el('next').onclick = () => step(1)
+document.addEventListener('keydown', (e) => {
+  if (
+    e.altKey ||
+    e.metaKey ||
+    e.ctrlKey ||
+    e.shiftKey ||
+    e.target.closest('input,select,textarea,pre,[contenteditable]')
+  )
+    return
+  if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    e.preventDefault()
+    step(e.key === 'ArrowLeft' ? -1 : 1, !!e.target.closest('.slot'))
+  }
+})
+function counts() {
+  const photos = camera ? el('raw').files.length : 3
+  const selected = el('looks').querySelectorAll(':checked').length
+  el('count').textContent =
+    photos +
+    ' RAF' +
+    (photos === 1 ? '' : 's') +
+    ' × ' +
+    selected +
+    ' look' +
+    (selected === 1 ? '' : 's') +
+    ' = ' +
+    photos * selected +
+    (camera ? ' JPEGs' : ' test outputs')
+  el('run').disabled = !photos || !selected
+}
+el('looks').onchange = () => {
+  counts()
+  note('results', '')
+}
+const scenarios = {
+  normal: {},
+  cursor: { ignore_writes: ['d18c'] },
+  dropped: { ignore_writes: ['d18d'] },
+  refused: { reject_props: ['d192'] },
+  disconnect: { disconnect_on_write: 11 },
+  firmware: { firmware: '1.33' },
+}
+function snippet() {
+  el('snippet').textContent =
+    "import { SimulatedCamera, simulatedUSB } from '@maam00/fujikit-web/simulator'\n\nconst body = new SimulatedCamera(" +
+    JSON.stringify(scenarios[el('fault').value], null, 2) +
+    ')\nconst usb = simulatedUSB(body)\n// Pass usb to your WebUSB client.'
+  el('copy').textContent = 'Copy TypeScript'
+}
+el('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(el('snippet').textContent)
+    el('copy').textContent = 'Copied'
+  } catch {
+    const r = document.createRange()
+    r.selectNodeContents(el('snippet'))
+    const s = getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+    el('copy').textContent = 'Code selected. Copy to clipboard.'
+  }
+}
+for (const name of ['backup', 'cli']) el(name + '-mobile').onclick = () => el(name).click()
 
 function inspect(item) {
   current = item
@@ -68,7 +166,15 @@ function inspect(item) {
   for (const itemButton of el('list').children)
     itemButton.setAttribute('aria-pressed', String(itemButton.value === String(item.number)))
   el('name').textContent = item.name || 'Unnamed'
-  el('slot').textContent = 'C' + item.number + ' / Recipe'
+  el('slot').textContent = 'C' + item.number + '  /  ' + backup.model
+  el('extra').replaceChildren()
+  el('advanced').hidden = true
+  const photo = frames[item.settings.d192]
+  el('preview').src = photo ?? frames[0]
+  el('film').textContent = photo ? 'Base look' : 'Camera Provia'
+  el('caption').textContent = photo ? 'Base simulation only' : 'No preview for this setting'
+  el('compare').disabled = !photo
+  el('plate').classList.toggle('single', !photo || el('compare').getAttribute('aria-pressed') === 'false')
   el('details').replaceChildren()
   el('loss').hidden = true
   el('code').textContent = JSON.stringify(item, null, 2)
@@ -85,19 +191,33 @@ function inspect(item) {
       el('export').textContent = 'Export with changes'
     }
     const { recipe: r, extras: x } = archive
+    el('film').textContent = r.film_sim
     const wb = x.white_balance ?? r.white_balance
     const pairs = [
-      ['Simulation', r.film_sim],
+      ['Film simulation', r.film_sim],
       ['White balance', wb === 'Kelvin' ? r.kelvin + ' K' : wb],
       ['Dynamic range', x.dynamic_range ?? r.dynamic_range],
       ['Grain', r.grain],
       ['Highlight / Shadow', r.highlight + ' / ' + r.shadow],
       ['Color / Clarity', r.color + ' / ' + r.clarity],
+      ['WB shift', 'R ' + r.wb_shift_r + '  ·  B ' + r.wb_shift_b],
+      ['Sharpness / NR', r.sharpness + ' / ' + r.noise_reduction],
+      ['Color Chrome', r.color_chrome],
+      ['Chrome FX Blue', r.color_chrome_fx_blue],
+      ['D-range priority', x.d_range_priority],
+      ['Smooth skin', x.smooth_skin],
+      ['Mono warm / cool', x.mono_wc],
+      ['Mono magenta / green', x.mono_mg],
     ]
     for (const [name, v] of pairs) {
+      if (v === undefined) continue
       const group = document.createElement('div')
       group.append(node('dt', name), node('dd', v))
-      el('details').append(group)
+      if (el('details').childElementCount < 6) el('details').append(group)
+      else {
+        el('extra').append(group)
+        el('advanced').hidden = false
+      }
     }
     el('code').textContent = stringifyArchive(archive)
     el('export').disabled = false
@@ -111,6 +231,7 @@ function display(doc, title) {
   if (!doc.slots.length) throw new Error('No slots in this file')
   backup = doc
   source = title
+  el('review').hidden = true
   el('model').textContent = doc.model
   el('status').textContent = (camera ? 'USB connected · ' : '') + source
   el('list').replaceChildren()
@@ -121,7 +242,14 @@ function display(doc, title) {
     const b = node('button', '')
     b.value = item.number
     b.className = 'slot'
-    b.append(node('b', 'C' + item.number), node('span', name))
+    const thumb = document.createElement('img')
+    thumb.src = frames[item.settings.d192] ?? frames[0]
+    thumb.alt = ''
+    const desc = document.createElement('div')
+    desc.append(node('b', 'C' + item.number), node('span', name))
+    b.setAttribute('aria-label', 'C' + item.number + ' ' + name)
+    b.title = 'C' + item.number + ' ' + name
+    b.append(thumb, desc)
     b.onclick = () => {
       if (!busy) inspect(item)
     }
@@ -134,18 +262,26 @@ function display(doc, title) {
     el('looks').append(label)
   })
   el('fault').value = 'normal'
+  snippet()
   inspect(doc.slots[0])
+  el('integration').open = false
+  showView('recipe')
   updateConnection()
 }
 
 function updateConnection() {
   const live = !!camera
+  document.body.classList.toggle('live', live)
   el('status').textContent = (live ? 'USB connected · ' : '') + source
+  el('model').textContent = backup?.model ?? ''
+  counts()
   el('mode').textContent = live ? 'Physical X100VI' : 'Simulator'
   el('connect').textContent = live ? 'Disconnect' : 'Connect X100VI'
   el('run').textContent = live ? 'Choose folder & develop' : 'Rehearse batch'
   el('raw').value = ''
+  counts()
   el('raw').hidden = !live
+  note('results', '')
   el('run').disabled = live
   el('guide').textContent = live
     ? 'Select X100VI RAFs and looks. A new folder will hold the JPEGs. Each RAF goes to your connected camera. Temporary objects stay on the camera.'
@@ -161,7 +297,7 @@ async function demo() {
   }
   const fake = await connect({ usb: simulatedUSB(new SimulatedCamera()) })
   try {
-    display(await fake.backup(), 'Simulated X100VI · FW 1.32')
+    display(await fake.backup(), 'Simulator · FW 1.32')
   } finally {
     await fake.close()
   }
@@ -206,7 +342,10 @@ action(
     } else if (hint?.kind) doc = parseBackup(bytes)
     else ({ backup: doc, losses } = fromCLIBackup(bytes, { allowLossy: true }))
     display(doc, file.name)
-    if (losses.length) note('message', 'Keep the original file. ' + losses.join('. '))
+    if (losses.length) {
+      el('review').textContent = 'Keep the original file. ' + losses.join('. ')
+      el('review').hidden = false
+    }
   },
   'message',
   'change'
@@ -215,6 +354,7 @@ action('backup', () => saveJSON('fuji-slots.json', stringifyBackup(backup)))
 action('cli', () => saveJSON('fuji-cli-slots.json', toCLIBackup(backup)))
 action('export', () => saveJSON('C' + current.number + '.recipe.json', stringifyArchive(archive)))
 el('fault').onchange = () => {
+  snippet()
   el('log').hidden = true
   note('report', '')
 }
@@ -222,14 +362,7 @@ action(
   'test',
   async () => {
     const fault = el('fault').value
-    const scenario = {
-      normal: {},
-      cursor: { ignore_writes: ['d18c'] },
-      dropped: { ignore_writes: ['d18d'] },
-      refused: { reject_props: ['d192'] },
-      disconnect: { disconnect_on_write: 11 },
-      firmware: { firmware: '1.33' },
-    }[fault]
+    const scenario = scenarios[fault]
     const io = new SimulatedCamera(scenario)
     const demoCamera = await connect({ usb: simulatedUSB(io), allowWrites: true })
     let saved
@@ -252,6 +385,7 @@ action(
       )
     } finally {
       el('log').hidden = false
+      el('log-title').textContent = 'PTP log · ' + io.commands.length + ' operations'
       el('commands').textContent = io.commands.join('\n')
       await demoCamera.close()
     }
@@ -260,7 +394,8 @@ action(
 )
 
 el('raw').onchange = () => {
-  el('run').disabled = !el('raw').files.length
+  counts()
+  note('results', '')
 }
 el('stop').onclick = () => controller?.abort()
 async function outputFolder() {
@@ -334,4 +469,14 @@ action(
   },
   'results'
 )
-demo().catch((e) => note('message', e.message, 'bad'))
+function followLink() {
+  if (location.hash === '#simulator') {
+    showView('usb')
+    el('integration').open = true
+    if (window.matchMedia('(max-width:620px)').matches) el('tabs').scrollIntoView({ block: 'start' })
+  } else if (location.hash === '#develop') showView('batch')
+}
+window.addEventListener('hashchange', followLink)
+demo()
+  .then(followLink)
+  .catch((e) => note('message', e.message, 'bad'))

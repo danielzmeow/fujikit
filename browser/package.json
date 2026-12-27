@@ -3,7 +3,6 @@
   "version": "0.1.0-preview.1",
   "description": "Fujifilm X100VI browser SDK, portable recipe backups and a camera simulator",
   "license": "MIT",
-  "private": true,
   "type": "module",
   "repository": {
     "type": "git",
@@ -24,12 +23,10 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist/*.js",
-    "demo",
+    "dist/*.d.ts",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "README.md",
-    "dist/*.d.ts",
-    "dist/FujiKit-Lab.html"
+    "README.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/bundle.mjs",
@@ -43,5 +40,20 @@
     "esbuild": "0.25.12",
     "playwright-core": "1.56.1",
     "typescript": "5.9.3"
-  }
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "preview",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "homepage": "https://maam00.github.io/fujikit/lab/",
+  "keywords": [
+    "fujifilm",
+    "webusb",
+    "x100vi",
+    "ptp",
+    "photography",
+    "camera",
+    "simulator"
+  ]
 }
