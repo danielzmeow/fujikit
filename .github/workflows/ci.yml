@@ -93,6 +93,9 @@ jobs:
       - name: Swift version
         run: swift --version
 
+      - name: Check release archives and starter staging
+        run: python3 -B scripts/test-release.py
+
       - name: Run Swift test suite
         run: swift test
 

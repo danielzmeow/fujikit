@@ -61,15 +61,28 @@ jobs:
           node conformance/recipe-archive-v2/check.mjs -- "dist/${STAGE}/fuji" recipe-archive adapter
           cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/${STAGE}/"
           cp -R third_party "dist/${STAGE}/"
-          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          scripts/verify-release-paths.sh "dist/${STAGE}.tar.gz"
           cd dist
           shasum -a 256 "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
           shasum -a 256 -c "${STAGE}.tar.gz.sha256"
 
+      - name: Select release notes matching the tag
+        id: notes
+        run: |
+          # Keep hand-written notes for this tag only. A CLI-only patch should
+          # never advertise the previous version's assets or capabilities.
+          if awk -v tag="$GITHUB_REF_NAME" 'NR == 1 { ok = ($1 == "##" && $2 == "FujiKit" && "v" $3 == tag) } END { exit !ok }' RELEASE.md; then
+            echo "path=RELEASE.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "generate=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          body_path: RELEASE.md
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
           fail_on_unmatched_files: true
           files: |
             dist/fuji-*.tar.gz
@@ -78,6 +91,7 @@ jobs:
             dist/*Starter.zip.sha256
 
       - name: Sync Formula/fuji.rb on main
+        id: formula
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -97,16 +111,24 @@ jobs:
 
           git fetch origin main --depth=1
           git checkout -B main origin/main
+          # A delayed job for an older tag must not downgrade the main formula
+          # or trigger a separate tap update with a stale release.
           python3 - "$VERSION" "$URL" "$SHA256" <<'PY'
-          import re, sys
+          import os, re, sys
           version, url, sha = sys.argv[1:4]
           path = "Formula/fuji.rb"
           text = open(path, "r", encoding="utf-8").read()
+          current, = re.findall(r'(?m)^  version "([0-9]+\.[0-9]+\.[0-9]+)"$', text)
+          if tuple(map(int, current.split("."))) > tuple(map(int, version.split("."))):
+              print(f"Skipping older formula {version}, main is already at {current}")
+              sys.exit(0)
           text, n1 = re.subn(r'(?m)^  version "[^"]+"$', f'  version "{version}"', text)
           text, n2 = re.subn(r'(?m)^      url "https://github\.com/maam00/fujikit/releases/download/[^"]+"$', f'      url "{url}"', text)
           text, n3 = re.subn(r'(?m)^      sha256 "[0-9a-f]{64}"$', f'      sha256 "{sha}"', text)
           assert (n1, n2, n3) == (1, 1, 1), f"Unexpected match counts: {(n1, n2, n3)}"
           open(path, "w", encoding="utf-8").write(text)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("eligible=true", file=output)
           PY
           ruby -c Formula/fuji.rb
 
@@ -121,6 +143,7 @@ jobs:
           git push origin main
 
       - name: Sync maam00/homebrew-tap (optional instant push when HOMEBREW_TAP_TOKEN is set)
+        if: steps.formula.outputs.eligible == 'true'
         env:
           TAG: ${{ github.ref_name }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

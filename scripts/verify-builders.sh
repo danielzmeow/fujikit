@@ -5,7 +5,9 @@ dest="$(cd "$1" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 for starter in StudioStarter RecipeStarter; do
-  (cd "$dest" && shasum -a 256 -c "$starter.zip.sha256")
+  # Check this exact archive. A copied sidecar for the other starter
+  # could otherwise verify that starter twice and leave this one unchecked.
+  (cd "$dest" && shasum -a 256 "$starter.zip" | cmp - "$starter.zip.sha256")
   scripts/verify-release-paths.sh "$dest/$starter.zip"
   unzip -q "$dest/$starter.zip" -d "$work"
 done

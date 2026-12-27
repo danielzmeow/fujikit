@@ -15,6 +15,13 @@ args = parser.parse_args()
 tree = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", args.tree + "^{tree}"],
                                text=True).strip()
 args.output.mkdir(exist_ok=True, parents=True)
+# One prior sidecar must not leave three new assets mixed with the old set.
+# Exclusive creation below also protects against races after preflight.
+for name in ("StudioStarter", "RecipeStarter"):
+    for suffix in (".zip", ".zip.sha256"):
+        dest = args.output / (name + suffix)
+        if dest.exists() or dest.is_symlink():
+            parser.error(f"{dest.name} already exists. Choose a fresh staging directory.")
 studio = "examples/StudioStarter/"
 portable = "conformance/recipe-archive-v2/"
 manifest = b'''// swift-tools-version: 6.0

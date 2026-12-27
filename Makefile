@@ -11,7 +11,7 @@ PLIST_FLAGS := \
 	-Xlinker -sectcreate \
 	-Xlinker __TEXT \
 	-Xlinker __info_plist \
-	-Xlinker $(CURDIR)/$(INFO_PLIST)
+	-Xlinker "$$PWD/$(INFO_PLIST)"
 
 .PHONY: build release test install uninstall clean verify-plist
 
@@ -25,12 +25,12 @@ test:
 	swift test
 
 install: release
-	@mkdir -p $(BINDIR)
-	install -m 755 .build/release/fuji $(BINDIR)/fuji
+	@mkdir -p "$(BINDIR)"
+	install -m 755 .build/release/fuji "$(BINDIR)/fuji"
 	@echo "Installed fuji to $(BINDIR)/fuji"
 
 uninstall:
-	rm -f $(BINDIR)/fuji
+	rm -f "$(BINDIR)/fuji"
 
 verify-plist: release
 	otool -P .build/release/fuji | grep -q NSBluetoothAlwaysUsageDescription && echo "OK: Info.plist embedded in .build/release/fuji"
