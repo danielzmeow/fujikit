@@ -27,7 +27,7 @@ enum ImportCLI {
         common: --dest <dir> (default ~/Pictures/Dial In)  --no-raw  --movies  --no-thumbs  --dry-run  --limit N
                 --last N (only the newest N files on the card, any date; RAF and JPEG count separately)
                 --require-original  (require the original byte count, even if a smaller copy is saved)
-                --reimport  --timeout <s> (wait for the camera, default 60)  --catalog <s> (USB card listing, default 180)
+                --reimport  --timeout <s> (wait for the camera, default 60)  --catalog <s> (USB card listing, default 180 or 0 with --ptp)
                 --verbose
         """
 
@@ -58,6 +58,7 @@ enum ImportCLI {
         }
 
         var verbose: Bool { flags.contains("--verbose") }
+        var catalogTimeout: Duration { seconds("--catalog", flags.contains("--ptp") ? 0 : 180) }
         func int(_ k: String) -> Int? { values[k].flatMap { Int($0) } }
         func seconds(_ k: String, _ d: Int) -> Duration { .seconds(int(k) ?? d) }
 
@@ -95,7 +96,8 @@ enum ImportCLI {
                 let bounds: ClosedRange<Int> = switch key {
                 case "--port": 1...65535
                 case "--function", "--client-state": 0...65535
-                case "--timeout", "--catalog": 1...86400
+                case "--timeout": 1...86400
+                case "--catalog": 0...86400
                 default: 1...Int.max
                 }
                 guard let n = int(key), bounds.contains(n) else {
@@ -134,7 +136,7 @@ enum ImportCLI {
         let say: @Sendable (String) -> Void = { print("  · \($0)") }
         if a.flags.contains("--ptp") {
             // Raw PTP through ImageCaptureCore: fuji-bridge's measured path (GetObjectHandles + GetPartialObject).
-            let transport = ImageCaptureTransport(catalogTimeout: a.seconds("--catalog", 180), commandTimeout: .seconds(30))
+            let transport = ImageCaptureTransport(catalogTimeout: a.catalogTimeout, commandTimeout: .seconds(30))
             transport.trace = a.verbose ? say : { line in if !line.contains("PTP 0x") { say(line) } }
             try await transport.open(timeout: a.seconds("--timeout", 60))
             print("connected: \(transport.cameraName ?? "camera") (raw PTP)")
@@ -149,7 +151,7 @@ enum ImportCLI {
             await card.close()
             await transport.close()
         } else {
-            let src = ImageCaptureFileSource(deviceTimeout: a.seconds("--timeout", 60), catalogTimeout: a.seconds("--catalog", 180))
+            let src = ImageCaptureFileSource(deviceTimeout: a.seconds("--timeout", 60), catalogTimeout: a.catalogTimeout)
             src.trace = say
             do {
                 do {

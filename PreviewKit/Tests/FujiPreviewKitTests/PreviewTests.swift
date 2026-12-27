@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import XCTest
 @testable import FujiPreviewKit
 
@@ -131,5 +132,133 @@ final class PreviewTests: XCTestCase {
                 XCTAssertEqual(a, b, accuracy: 1e-6, id)
             }
         }
+    }
+}
+
+extension PreviewTests {
+    private func randomSamples(pixels: Int) -> [Float] {
+        var state: UInt32 = 0x58_100_01
+        return (0..<(pixels * 3)).map { _ in
+            state = 1664525 &* state &+ 1013904223
+            return Float(state >> 8) / 16_777_216
+        }
+    }
+
+    func testBundledRenderAgainstScalarBinarySearch() throws {
+        let catalog = try PreviewCatalog.bundled()
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "tables", withExtension: "bin"))
+        let data = try Data(contentsOf: url)
+        let n = 33
+        // Read just the first look directly from the file, independent of grid packing.
+        let values = data.withUnsafeBytes { bytes in
+            (0..<(n + 3 * n * n * n)).map { i in
+                let word = bytes.loadUnaligned(fromByteOffset: 16 + i * 4, as: UInt32.self)
+                return Float(bitPattern: UInt32(littleEndian: word))
+            }
+        }
+        let axis = Array(values.prefix(n))
+        func bracket(_ v: Float) -> (Int, Float) {
+            var lo = 0, hi = n - 1
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2
+                if v < axis[mid] { hi = mid } else { lo = mid }
+            }
+            return (lo, (v - axis[lo]) / (axis[hi] - axis[lo]))
+        }
+        func mix(_ a: Float, _ b: Float, _ weight: Float) -> Float {
+            a + weight * (b - a)
+        }
+        var rgb = [Float]()
+        for r: Float in [0, 1] {
+            for g: Float in [0, 1] {
+                for b: Float in [0, 1] { rgb += [r, g, b] }
+            }
+        }
+        for i in axis.indices { rgb += [axis[i], axis[n - 1 - i], axis[(i + 7) % n]] }
+        let exactCount = rgb.count
+        rgb += [.leastNonzeroMagnitude, 0.00001, 0.00012, 0.000244, 0.000488, 0.000499]
+        for v in axis.dropFirst().dropLast() { rgb += [v.nextDown, v, v.nextUp] }
+        rgb += randomSamples(pixels: 10_000)
+        let image = try CameraRGB(model: "X100VI", width: rgb.count / 3, height: 1, linearRGB: rgb)
+        let result = try catalog.render(image, using: catalog.looks[0].id).sRGB
+        var maxError: Float = 0
+        for i in stride(from: 0, to: rgb.count, by: 3) {
+            let (r, u) = bracket(rgb[i]), (g, v) = bracket(rgb[i + 1]), (b, w) = bracket(rgb[i + 2])
+            for channel in 0..<3 {
+                func row(_ x: Int, _ y: Int) -> Float {
+                    let j = n + 3 * ((x * n + y) * n + b) + channel
+                    return mix(values[j], values[j + 3], w)
+                }
+                let low = mix(row(r, g), row(r, g + 1), v)
+                let high = mix(row(r + 1, g), row(r + 1, g + 1), v)
+                let expected = mix(low, high, u)
+                let actual = result[i + channel]
+                if i < exactCount { XCTAssertEqual(actual, expected) }
+                guard actual.isFinite else { return XCTFail("Nonfinite sample at \(i + channel)") }
+                maxError = max(maxError, abs(actual - expected))
+            }
+        }
+        XCTAssertLessThan(maxError, 1e-6)
+    }
+
+    func testKnotsSharingOneBucketAndSubnormalSpan() throws {
+        let axis: [Float] = [0, 2 * Float.leastNonzeroMagnitude, 0.00001, 0.00002, 0.00003, 1]
+        let n = axis.count
+        var values = axis
+        for _ in 0..<2 {
+            for r in axis.indices {
+                for g in axis.indices {
+                    for b in axis.indices { values += [Float(r) / 8, Float(g) / 8, Float(b) / 8] }
+                }
+            }
+        }
+        let table = bytes("FKLUT001", UInt32(n), 2, values)
+        let catalog = try PreviewCatalog(manifest: Data(manifest.utf8), tables: table)
+        let input = try CameraRGB(model: "X100VI", width: 2, height: 1,
+                                  linearRGB: [0, .leastNonzeroMagnitude, axis[1], axis[3], axis[4], 1])
+        XCTAssertEqual(try catalog.render(input, using: "square").sRGB, [0, 0.0625, 0.125, 0.375, 0.5, 0.625])
+    }
+
+    @MainActor
+    func testCancellationDuringDispatchSkipsRemainingTiles() async {
+        let state = Mutex((task: Optional<Task<Void, any Error>>.none, visited: 0))
+        let tiles = 1024
+        // The main actor lets us install the handle before the first tile starts.
+        let work = Task { @MainActor in
+            try forEachRGBTile(sampleCount: tiles * 16_384 * 3) { _ in
+                let task = state.withLock {
+                    $0.visited += 1
+                    return $0.task
+                }
+                task?.cancel()
+            }
+        }
+        state.withLock { $0.task = work }
+        do {
+            try await work.value
+            XCTFail("Cancelled tile loop returned successfully")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        let visited = state.withLock { $0.visited }
+        XCTAssertGreaterThan(visited, 0)
+        XCTAssertLessThan(visited, tiles)
+    }
+
+    func testMultiTileRenderMatchesSerialRowsAndInterchange() throws {
+        let catalog = try PreviewCatalog.bundled()
+        let side = 257 // four full tiles and a partial tile, with boundaries inside rows
+        let rgb = randomSamples(pixels: side * side)
+        let payload = bytes("FKCAM001", UInt32(side), UInt32(side), rgb)
+        let image = try CameraRGB(interchange: (Data([42]) + payload).dropFirst())
+        XCTAssertTrue(image.linearRGB.elementsEqual(rgb))
+        let result = try catalog.render(image, using: "classic-chrome")
+        for y in 0..<side {
+            let range = (y * side * 3)..<((y + 1) * side * 3)
+            let row = try CameraRGB(model: "X100VI", width: side, height: 1, linearRGB: Array(rgb[range]))
+            let expected = try catalog.render(row, using: "classic-chrome").sRGB
+            XCTAssertTrue(result.sRGB[range].elementsEqual(expected), "Row \(y)")
+        }
+        XCTAssertTrue(result.interchange() == bytes("FKSRG001", UInt32(side), UInt32(side), result.sRGB))
     }
 }

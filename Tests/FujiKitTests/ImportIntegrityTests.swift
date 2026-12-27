@@ -188,6 +188,20 @@ struct ImportIntegrityTests {
     }
 
     #if os(macOS)
+    @Test @MainActor func usbCatalogTimeout() throws {
+        let ptp = ["import-usb", "--ptp"]
+        #expect(ImportCLI.Args(ptp).catalogTimeout == .zero)
+        #expect(ImportCLI.Args(["import-usb"]).catalogTimeout == .seconds(180))
+        for seconds in [0, 45, 86400] {
+            let args = ImportCLI.Args(ptp + ["--catalog", String(seconds)])
+            try args.validate()
+            #expect(args.catalogTimeout == .seconds(seconds))
+        }
+        for option in [["--timeout", "0"], ["--catalog", "-1"], ["--catalog", "86401"]] {
+            #expect(throws: ImportError.self) { try ImportCLI.Args(["import-usb"] + option).validate() }
+        }
+    }
+
     @Test @MainActor func invalidCLIOptionsRejectedBeforeConnecting() throws {
         for args in [["--port", "65536"], ["--function", "-1"], ["--limit", "-1"], ["--limit", "many"],
                      ["--client-state", "-3"], ["--catalog", "-1"], ["--all", "--since", day],

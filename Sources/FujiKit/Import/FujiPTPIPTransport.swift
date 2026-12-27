@@ -444,7 +444,10 @@ public actor FujiPTPIPTransport: PTPTransport {
         let length = Int(LE.u32([UInt8](head), 0))
         // Windows are ≤ 8 MB (fuji-bridge's speed test); anything bigger is a framing error.
         guard length >= 8, length <= 0x0090_0000 else { throw ImportError.link("bad packet length \(length)") }
-        return head + (try await l.read(count: length - 4, timeout: timeout))
+        var packet = Data(capacity: length)
+        packet.append(head)
+        try await l.read(count: length - 4, timeout: timeout, into: &packet)
+        return packet
     }
 
     private func readResponse(_ l: TCPLink, transactionID: UInt32, timeout: Duration) async throws -> PTPContainer {
@@ -484,7 +487,39 @@ final class TCPLink: @unchecked Sendable {
     private let queue = DispatchQueue(label: "co.dialin.camera.tcp")
     private let lock = NSLock()
     private var connection: NWConnection?
-    private var buffer = Data()
+    private var input = ReadBuffer()
+
+    // All access is serialized by the link lock. A read copies only the requested
+    // bytes into the caller's destination, even when several packets arrived together.
+    struct ReadBuffer {
+        private var buffer = Data()
+        private(set) var bufferOffset = 0
+        var available: Int { buffer.count - bufferOffset }
+
+        mutating func reset() {
+            buffer.removeAll(keepingCapacity: false)
+            bufferOffset = 0
+        }
+
+        mutating func append(_ chunk: Data) {
+            buffer.append(chunk)
+        }
+
+        mutating func read(count: Int, into output: inout Data) {
+            precondition(count >= 0 && count <= available)
+            let start = buffer.startIndex + bufferOffset
+            output.append(buffer[start..<(start + count)])
+            bufferOffset += count
+            if bufferOffset == buffer.count {
+                buffer.removeAll(keepingCapacity: true)
+                bufferOffset = 0
+            } else if bufferOffset >= 64 * 1024 && bufferOffset * 2 >= buffer.count {
+                buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + bufferOffset))
+                bufferOffset = 0
+            }
+        }
+    }
+
     private var _localNetworkDenied = false
 
     var localNetworkDenied: Bool { lock.withLock { _localNetworkDenied } }
@@ -519,7 +554,7 @@ final class TCPLink: @unchecked Sendable {
         let c = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: params)
         lock.withLock {
             connection = c
-            buffer.removeAll()
+            input.reset()
         }
         let what = "connecting to \(host):\(port)"
         let _: Void = try await deadline(timeout, what: what, connection: c) { finish in
@@ -550,7 +585,7 @@ final class TCPLink: @unchecked Sendable {
         let c: NWConnection? = lock.withLock {
             let c = connection
             connection = nil
-            buffer.removeAll()
+            input.reset()
             return c
         }
         c?.cancel()
@@ -566,11 +601,23 @@ final class TCPLink: @unchecked Sendable {
     }
 
     func read(count: Int, timeout: Duration) async throws -> Data {
+        var output = Data(capacity: count)
+        try await read(count: count, timeout: timeout, into: &output)
+        return output
+    }
+
+    func read(count: Int, timeout: Duration, into output: inout Data) async throws {
         try Task.checkCancellation()
-        while lock.withLock({ buffer.count }) < count {
-            try Task.checkCancellation()
-            guard let c = lock.withLock({ connection }) else { throw Failure.closed }
-            let want = max(count - lock.withLock({ buffer.count }), 64 * 1024)
+        guard let c = lock.withLock({ connection }) else { throw Failure.closed }
+        while true {
+            let missing = try lock.withLock {
+                guard connection === c else { throw Failure.closed }
+                let missing = count - input.available
+                if missing <= 0 { input.read(count: count, into: &output) }
+                return missing
+            }
+            if missing <= 0 { return }
+            let want = max(missing, 64 * 1024)
             let chunk: Data = try await deadline(timeout, what: "waiting for the camera to answer", connection: c) { finish in
                 c.receive(minimumIncompleteLength: 1, maximumLength: min(want, 2 * 1024 * 1024)) { data, _, isComplete, error in
                     if let error {
@@ -584,12 +631,11 @@ final class TCPLink: @unchecked Sendable {
                     }
                 }
             }
-            lock.withLock { buffer.append(chunk) }
-        }
-        return lock.withLock {
-            let out = buffer.prefix(count)
-            buffer = Data(buffer.dropFirst(count))
-            return Data(out)
+            try lock.withLock {
+                // A late receive must not resurrect bytes after close or reopen.
+                guard connection === c else { throw Failure.closed }
+                input.append(chunk)
+            }
         }
     }
 

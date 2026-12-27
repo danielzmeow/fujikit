@@ -1,4 +1,6 @@
+import Dispatch
 import Foundation
+import Synchronization
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -15,6 +17,8 @@ public struct PreviewCatalog: Sendable {
     public let looks: [PreviewLook]
     let bundledDigest: String?
     private let axis: [Float]
+    private let invSpan: [Float]
+    private let axisIndex: [UInt8]
     private let grid: [SIMD3<Float>]
 
     private struct Manifest: Decodable {
@@ -61,29 +65,31 @@ public struct PreviewCatalog: Sendable {
             guard digest == info.sha256 else { throw PreviewError.malformedTables }
             #endif
         }
-        let values = tables.floats(at: 16)
+        let values = try tables.normalizedFloats(at: 16, invalid: .malformedTables)
         let knots = Array(values.prefix(n))
-        guard values.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
-              knots.first == 0, knots.last == 1, zip(knots, knots.dropFirst()).allSatisfy(<) else {
+        guard knots.first == 0, knots.last == 1, zip(knots, knots.dropFirst()).allSatisfy(<) else {
             throw PreviewError.malformedTables
         }
         bundledDigest = bundled ? info.sha256 : nil
         looks = info.looks
         axis = knots
-        grid = stride(from: n, to: values.count, by: 3).map {
-            SIMD3(values[$0], values[$0 + 1], values[$0 + 2])
+        invSpan = (0..<(n - 1)).map { 1 / (knots[$0 + 1] - knots[$0]) }
+        var lower = 0
+        axisIndex = (0..<4096).map { bucket in
+            let value = Float(bucket) / 4095
+            while lower < n - 2 && knots[lower + 1] <= value { lower += 1 }
+            return UInt8(lower)
         }
-    }
-
-    /// Interpolate at the declared axis locations, including both endpoints.
-    @inline(__always)
-    private func bracket(_ value: Float) -> (Int, Float) {
-        var lower = 0, upper = axis.count - 1
-        while upper - lower > 1 {
-            let mid = (lower + upper) / 2
-            if value < axis[mid] { upper = mid } else { lower = mid }
+        grid = values.withUnsafeBufferPointer { source in
+            let count = (source.count - n) / 3
+            return [SIMD3<Float>](unsafeUninitializedCapacity: count) { nodes, initialized in
+                for i in 0..<count {
+                    let k = n + i * 3
+                    nodes[i] = SIMD3(source[k], source[k + 1], source[k + 2])
+                }
+                initialized = count
+            }
         }
-        return (lower, (value - axis[lower]) / (axis[upper] - axis[lower]))
     }
 
     /// Trilinear interpolation of encoded sRGB triples. The fastest grid
@@ -92,18 +98,53 @@ public struct PreviewCatalog: Sendable {
         guard let look = looks.firstIndex(where: { $0.id == lookID }) else {
             throw PreviewError.unknownLook
         }
-        let n = axis.count, plane = n * n, start = look * n * plane
+        try Task.checkCancellation()
+        let n = axis.count, start = look * n * n * n
         let pixels = image.linearRGB
-        var output = [Float](repeating: 0, count: pixels.count)
-        for i in stride(from: 0, to: pixels.count, by: 3) {
-            if i & 4095 == 0 { try Task.checkCancellation() }
-            let (r, red) = bracket(pixels[i])
-            let (g, green) = bracket(pixels[i + 1])
-            let (b, blue) = bracket(pixels[i + 2])
-            let base = start + plane * r + n * g + b
-            func mix(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ weight: Float) -> SIMD3<Float> {
-                a + weight * (b - a)
+        let output = try [Float](unsafeUninitializedCapacity: pixels.count) { buffer, initialized in
+            // Each tile owns disjoint triples. All workers join before the buffer
+            // escapes. On cancellation discard the storage (Float is trivial).
+            nonisolated(unsafe) let destination = buffer.baseAddress!
+            try forEachRGBTile(sampleCount: pixels.count) { range in
+                pixels.withUnsafeBufferPointer { input in
+                    grid.withUnsafeBufferPointer { nodes in
+                        Self.renderTile(range, input: input.baseAddress!, output: destination,
+                                        grid: nodes.baseAddress! + start, n: n, axis: axis,
+                                        indices: axisIndex, invSpan: invSpan)
+                    }
+                }
             }
+            initialized = pixels.count
+        }
+        return PreviewImage(width: image.width, height: image.height, sRGB: output)
+    }
+
+    private static func renderTile(_ range: Range<Int>, input: UnsafePointer<Float>, output: UnsafeMutablePointer<Float>,
+                                   grid: UnsafePointer<SIMD3<Float>>, n: Int, axis: UnsafePointer<Float>,
+                                   indices: UnsafePointer<UInt8>, invSpan: UnsafePointer<Float>) {
+        let plane = n * n, lastKnot = n - 1
+        @inline(__always)
+        func bracket(_ value: Float) -> (Int, Float) {
+            // CameraRGB validates 0...1. Correct both for bucket rounding and
+            // custom grids with several knots inside a single bucket.
+            var lo = Int(indices[Int(value * 4095)])
+            while lo + 1 < lastKnot && value >= axis[lo + 1] { lo &+= 1 }
+            while lo > 0 && value < axis[lo] { lo &-= 1 }
+            if value == 1 { return (lo, 1) }
+            let delta = value - axis[lo], scale = invSpan[lo]
+            // The reciprocal of a valid subnormal gap can overflow.
+            return (lo, scale.isFinite ? delta * scale : delta / (axis[lo + 1] - axis[lo]))
+        }
+        @inline(__always)
+        func mix(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ weight: Float) -> SIMD3<Float> {
+            a + weight * (b - a)
+        }
+        var i = range.lowerBound
+        while i < range.upperBound {
+            let (r, red) = bracket(input[i])
+            let (g, green) = bracket(input[i + 1])
+            let (b, blue) = bracket(input[i + 2])
+            let base = plane * r + n * g + b
             func slice(_ k: Int) -> SIMD3<Float> {
                 let low = mix(grid[k], grid[k + 1], blue)
                 let high = mix(grid[k + n], grid[k + n + 1], blue)
@@ -113,7 +154,34 @@ public struct PreviewCatalog: Sendable {
             output[i] = rgb.x
             output[i + 1] = rgb.y
             output[i + 2] = rgb.z
+            i += 3
         }
-        return PreviewImage(width: image.width, height: image.height, sRGB: output)
     }
+}
+
+/// Ranges are in interleaved samples and never split a pixel.
+package func forEachRGBTile(sampleCount: Int, _ body: @Sendable (Range<Int>) -> Void) throws {
+    let size = 16_384 * 3
+    if sampleCount < size {
+        try Task.checkCancellation()
+        body(0..<sampleCount)
+    } else {
+        try withUnsafeCurrentTask { task in
+            // Dispatch workers do not inherit the calling task. Only read its
+            // cancellation bit, synchronously within the task handle's lifetime.
+            nonisolated(unsafe) let caller = task
+            let cancelled = Atomic<Bool>(false)
+            DispatchQueue.concurrentPerform(iterations: (sampleCount + size - 1) / size) { tile in
+                if cancelled.load(ordering: .relaxed) { return }
+                if caller?.isCancelled == true {
+                    cancelled.store(true, ordering: .relaxed)
+                    return
+                }
+                let start = tile * size
+                body(start..<min(start + size, sampleCount))
+            }
+            if cancelled.load(ordering: .relaxed) { throw CancellationError() }
+        }
+    }
+    try Task.checkCancellation()
 }

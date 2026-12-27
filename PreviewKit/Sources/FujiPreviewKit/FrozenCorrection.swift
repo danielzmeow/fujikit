@@ -109,6 +109,11 @@ public struct FrozenCorrection: Sendable {
     // Match scipy.ndimage.map_coordinates(order=1) on the encoded output,
     // retaining double precision until conversion back to Float32.
     func adjusted(_ pixel: SIMD3<Float>) -> SIMD3<Float> {
+        grid.withUnsafeBufferPointer { Self.adjusted(pixel, grid: $0.baseAddress!) }
+    }
+
+    @inline(__always)
+    private static func adjusted(_ pixel: SIMD3<Float>, grid: UnsafePointer<SIMD3<Double>>) -> SIMD3<Float> {
         let p = SIMD3<Double>(pixel) * 8
         let r = min(Int(p.x), 7), g = min(Int(p.y), 7), b = min(Int(p.z), 7)
         let base = 81 * r + 9 * g + b
@@ -120,6 +125,28 @@ public struct FrozenCorrection: Sendable {
         }
         return SIMD3<Float>((1 - u) * slice(base) + u * slice(base + 81))
     }
+
+    func apply(to rgb: inout [Float]) throws {
+        try Task.checkCancellation()
+        try rgb.withUnsafeMutableBufferPointer { buffer in
+            // Each tile reads and overwrites only its own complete RGB triples.
+            nonisolated(unsafe) let pixels = buffer.baseAddress!
+            try forEachRGBTile(sampleCount: buffer.count) { range in
+                grid.withUnsafeBufferPointer { nodes in
+                    let table = nodes.baseAddress!
+                    var i = range.lowerBound
+                    while i < range.upperBound {
+                        let pixel = SIMD3(pixels[i], pixels[i + 1], pixels[i + 2])
+                        let result = Self.adjusted(pixel, grid: table)
+                        pixels[i] = result.x
+                        pixels[i + 1] = result.y
+                        pixels[i + 2] = result.z
+                        i += 3
+                    }
+                }
+            }
+        }
+    }
 }
 
 extension PreviewCatalog {
@@ -129,13 +156,7 @@ extension PreviewCatalog {
         guard firmware == correction.firmware else { throw PreviewError.firmwareMismatch }
         guard bundledDigest == FrozenCorrection.digest else { throw PreviewError.invalidCorrection }
         var rgb = try render(image, using: correction.simulation).sRGB
-        for i in stride(from: 0, to: rgb.count, by: 3) {
-            if i & 4095 == 0 { try Task.checkCancellation() }
-            let adjusted = correction.adjusted(SIMD3(rgb[i], rgb[i + 1], rgb[i + 2]))
-            rgb[i] = adjusted.x
-            rgb[i + 1] = adjusted.y
-            rgb[i + 2] = adjusted.z
-        }
+        try correction.apply(to: &rgb)
         return PreviewImage(width: image.width, height: image.height, sRGB: rgb)
     }
 }

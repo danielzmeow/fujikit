@@ -43,7 +43,18 @@ func gradient() throws -> CameraRGB {
 
 func encode(_ image: PreviewImage, format: String) throws -> Data {
     if format == "fksrgb" { return image.interchange() }
-    let pixels = Data(image.sRGB.map { UInt8(clamping: Int(($0 * 255).rounded())) })
+    var pixels = Data(count: image.sRGB.count)
+    try pixels.withUnsafeMutableBytes { bytes in
+        // The synchronous tile loop assigns each output byte exactly once.
+        nonisolated(unsafe) let output = bytes.bindMemory(to: UInt8.self).baseAddress!
+        try forEachRGBTile(sampleCount: bytes.count) { range in
+            image.sRGB.withUnsafeBufferPointer { samples in
+                for i in range {
+                    output[i] = UInt8(clamping: Int((samples[i] * 255).rounded()))
+                }
+            }
+        }
+    }
     if format == "ppm" {
         var data = Data("P6\n\(image.width) \(image.height)\n255\n".utf8)
         data.append(pixels)

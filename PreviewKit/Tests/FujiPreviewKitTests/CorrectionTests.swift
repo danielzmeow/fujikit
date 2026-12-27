@@ -128,3 +128,47 @@ final class CorrectionTests: XCTestCase {
         XCTAssertThrowsError(try FrozenCorrection(json: Data("{}".utf8)))
     }
 }
+
+extension CorrectionTests {
+    @MainActor
+    func testCancelledRenderAndCorrectionThrowBeforeProcessing() async throws {
+        let catalog = try PreviewCatalog.bundled()
+        let profile = try parse(document())
+        let frame = try CameraRGB(model: "X100VI", width: 256, height: 256,
+                                  linearRGB: Array(repeating: 0.25, count: 3 * 256 * 256))
+        let work = Task { @MainActor in
+            var rgb = frame.linearRGB
+            XCTAssertThrowsError(try catalog.render(frame, using: profile.simulation)) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+            XCTAssertThrowsError(try profile.apply(to: &rgb)) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+            XCTAssertTrue(rgb.elementsEqual(frame.linearRGB))
+        }
+        work.cancel()
+        try await work.value
+    }
+
+    func testMultiTileCorrectionMatchesSerialDoubleInterpolation() throws {
+        let profile = try parse(document())
+        let catalog = try PreviewCatalog.bundled()
+        let side = 257
+        let pixels = (0..<(3 * side * side)).map { Float(($0 * 7919) % 65537) / 65536 }
+        let frame = try CameraRGB(model: "X100VI", width: side, height: side, linearRGB: pixels)
+        let base = try catalog.render(frame, using: profile.simulation).sRGB
+        let output = try catalog.render(frame, correction: profile, firmware: "1.10").sRGB
+        XCTAssertEqual(output.count, base.count)
+        for i in stride(from: 0, to: base.count, by: 3) {
+            let expected = profile.adjusted([base[i], base[i + 1], base[i + 2]])
+            let actual = SIMD3(output[i], output[i + 1], output[i + 2])
+            guard actual == expected else { return XCTFail("Correction differs at pixel \(i / 3)") }
+            // Independent closed form for this trilinear fixture.
+            let analytic = SIMD3(base[i + 2], base[i] * base[i + 1], 1 - base[i + 1])
+            let error = actual - analytic
+            guard max(abs(error.x), abs(error.y), abs(error.z)) < 1e-6 else {
+                return XCTFail("Incorrect interpolation at pixel \(i / 3)")
+            }
+        }
+    }
+}

@@ -58,7 +58,9 @@ public struct CameraRGB: Sendable {
         let width = data.integer(at: 8), height = data.integer(at: 12)
         guard data.count % 4 == 0 else { throw PreviewError.invalidDimensions }
         try Self.check(width, height, count: (data.count - 16) / 4)
-        try self.init(model: "X100VI", width: width, height: height, linearRGB: data.floats(at: 16))
+        self.width = width
+        self.height = height
+        linearRGB = try data.normalizedFloats(at: 16, invalid: .invalidSamples)
     }
 }
 
@@ -70,18 +72,19 @@ public struct PreviewImage: Sendable {
 
     /// A distinct output magic prevents direct reapplication as camera RGB.
     public func interchange() -> Data {
-        var bytes = Data("FKSRG001".utf8)
-        bytes.reserveCapacity(16 + sRGB.count * 4)
-        for size in [width, height] {
-            withUnsafeBytes(of: UInt32(size).littleEndian) { bytes.append(contentsOf: $0) }
+        var bytes = Data(count: 16 + sRGB.count * 4)
+        bytes.withUnsafeMutableBytes { destination in
+            destination.copyBytes(from: "FKSRG001".utf8)
+            destination.storeBytes(of: UInt32(width).littleEndian, toByteOffset: 8, as: UInt32.self)
+            destination.storeBytes(of: UInt32(height).littleEndian, toByteOffset: 12, as: UInt32.self)
+            #if _endian(little)
+            sRGB.withUnsafeBytes { destination[16...].copyBytes(from: $0) }
+            #else
+            for (i, value) in sRGB.enumerated() {
+                destination.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: 16 + i * 4, as: UInt32.self)
+            }
+            #endif
         }
-        #if _endian(little)
-        sRGB.withUnsafeBytes { bytes.append(contentsOf: $0) }
-        #else
-        for v in sRGB {
-            withUnsafeBytes(of: v.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
-        }
-        #endif
         return bytes
     }
 }
@@ -95,11 +98,20 @@ extension Data {
         }
     }
 
-    func floats(at offset: Int) -> [Float] {
-        withUnsafeBytes { bytes in
-            stride(from: offset, to: bytes.count, by: 4).map { i in
-                let bits = bytes.loadUnaligned(fromByteOffset: i, as: UInt32.self)
-                return Float(bitPattern: UInt32(littleEndian: bits))
+    func normalizedFloats(at offset: Int, invalid: PreviewError) throws -> [Float] {
+        try withUnsafeBytes { bytes in
+            let count = (bytes.count - offset) / 4
+            return try [Float](unsafeUninitializedCapacity: count) { output, initialized in
+                for i in 0..<count {
+                    let bits = bytes.loadUnaligned(fromByteOffset: offset + i * 4, as: UInt32.self)
+                    let value = Float(bitPattern: UInt32(littleEndian: bits))
+                    guard value.isFinite, value >= 0, value <= 1 else {
+                        initialized = i
+                        throw invalid
+                    }
+                    output[i] = value
+                }
+                initialized = count
             }
         }
     }
