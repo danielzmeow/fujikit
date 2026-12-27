@@ -13,13 +13,13 @@ open "Apps/Darkroom/.build/FujiKit Darkroom.app"
 
 ## First edit in one click
 
-Open the app and click **Try a sample shoot**. Darkroom uses the [eight bundled NASA archive JPEGs](Sample/CREDITS.txt). It saves a five-picture magazine, carousel and Stories to a fresh shoot folder and opens the PDF. Use **Show folder** to see all three formats and credits. This is a local layout example with existing photographs. It skips USB and personal selection. Selections may vary with the Mac’s Vision version.
+Open the app, click any thumbnail to inspect the bundled photographs, then click **Try a sample shoot**. Darkroom uses the [eight bundled NASA archive JPEGs](Sample/CREDITS.txt). It saves a five-picture magazine, carousel and Stories to a fresh shoot folder and opens the PDF. Use **Show folder** to see all three formats and credits. This is a local layout example with existing photographs. It skips USB and personal selection. Selections may vary with the Mac’s Vision version.
 
 Choose **New shoot** to start again. **Camera guide** works offline with a manually entered model and firmware. The optional identification button requests device information only. A manual lookup or identification does not validate rendering or slot writes. See [camera testing](../../docs/QUALIFICATION-GUIDE.md).
 
 ## Make a trip edition
 
-When editing JPEGs from a folder, the picks appear first, followed by the other source files. Keep the source folder available while comparing them. Unpick and pick frames to set their order. **Remake** writes a separate revision. A verified Dial In sequence stays in its reviewed order unless you change the picks yourself.
+When editing JPEGs from a folder, the picks appear first, followed by the other source files. Keep the source folder available while comparing them. Control-click a numbered pick to move it earlier or later in the sequence. Removing a pick and picking it again moves it to the end. **Remake** writes a separate revision. A verified Dial In sequence stays in its reviewed order unless you change the picks yourself.
 
 | Source | Choose | What happens |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ The command runs the same editor and layouts with zero USB operations. Passing j
 ## Try it without a camera
 
 1. Click **Add photos** and select JPEGs or PNGs. Add more with **Add photos**.
-2. **Hide names** shuffles the frames and hides their labels. Click a picture to enlarge it. Click again to compare.
+2. **Hide names** shuffles the frames and hides their labels. Choose two, three or four columns for larger contact sheets. Click a picture to enlarge it. Use the arrow keys to move between frames, **P** to toggle a pick and **Escape** to return to that spot on the contact sheet.
 3. Pick photos in the order you want to publish them. Click a numbered pick again to remove it. **New shoot** only clears the window.
 4. Choose an export format and a destination. Each export creates a fresh folder.
 

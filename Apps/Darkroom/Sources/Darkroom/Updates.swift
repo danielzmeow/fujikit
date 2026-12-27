@@ -81,7 +81,7 @@ struct UpdateSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Darkroom \(Releases.current ?? "development build")").font(.title.bold())
+            Text("Darkroom \(Releases.current ?? "development build")").font(Studio.headline(28))
             Toggle("Check on launch, at most once a day", isOn: $automatic)
             Text("Checks contact GitHub for public release details. GitHub sees your IP address. No photographs, camera details or preferences are sent. You decide when to download and install.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -104,6 +104,6 @@ struct UpdateSettings: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
-        }.padding(26).frame(width: 455)
+        }.padding(26).frame(width: 455).background(Studio.paper)
     }
 }

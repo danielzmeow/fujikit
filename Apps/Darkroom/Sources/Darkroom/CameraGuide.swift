@@ -13,15 +13,15 @@ struct CameraGuide: View {
     @State private var problem: String?
     @State private var copied = false
 
-    private let amber = Color(red: 0.97, green: 0.69, blue: 0.35)
+    private let accent = Studio.mark
     private var match: CameraMatch? { observation ?? CameraMatch.lookup(model: model, firmware: firmware) }
     private var verified: [String] { CameraCompatibility.verifiedFirmware(model: model).sorted() }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Image(systemName: "camera.aperture").foregroundStyle(amber)
-                Text(review == nil ? "Camera compatibility" : "Review your report").font(.title2.bold())
+                Image(systemName: "camera.aperture").foregroundStyle(accent)
+                Text(review == nil ? "Camera compatibility" : "Review your report").font(Studio.headline(27))
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding(20)
@@ -65,7 +65,8 @@ struct CameraGuide: View {
             }.padding(18)
         }
         .frame(width: 645, height: 560)
-        .tint(amber)
+        .background(Studio.paper)
+        .tint(accent)
         .onDisappear { inspection?.cancel() }
     }
 
@@ -89,7 +90,7 @@ struct CameraGuide: View {
                 }
             }.disabled(inspection != nil)
             if let problem {
-                Text(problem).foregroundStyle(amber)
+                Text(problem).foregroundStyle(accent)
             } else if let count = observation?.advertisedSlotPropertyCount {
                 Text("Read via USB. The camera lists \(count) of 26 slot properties. No slot was tested.")
                     .foregroundStyle(.secondary)
@@ -98,7 +99,7 @@ struct CameraGuide: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             if !firmware.isEmpty && match == nil {
-                Text("Enter the exact version with two digits after the point, such as 1.32.").foregroundStyle(amber)
+                Text("Enter the exact version with two digits after the point, such as 1.32.").foregroundStyle(accent)
             }
         }
     }
@@ -111,7 +112,7 @@ struct CameraGuide: View {
                     case .verified:
                         Text("USB slot writes verified for \(model) \(match.firmware) in FujiKit.").bold()
                     case .readOnly:
-                        Text("Read-only for \(model) \(match.firmware). USB slot writes await verification.").foregroundStyle(amber)
+                        Text("Read-only for \(model) \(match.firmware). USB slot writes await verification.").foregroundStyle(accent)
                     case .unsupported:
                         Text("USB slot writes and the supervised slot test are unavailable for this model.")
                     }
@@ -174,10 +175,10 @@ struct CameraGuide: View {
             Text("This is the entire report. It contains no serial number, photos or saved recipes. It cannot unlock slot writes.")
             Text(verbatim: match.report).font(.callout.monospaced()).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(13)
-                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+                .background(Studio.ink.opacity(0.055), in: RoundedRectangle(cornerRadius: 5))
             Text("To share, copy the report, open the GitHub form and paste it into the redacted output field. Leave the write-test boxes unchecked. Check your post before submitting.")
             Text("GitHub issues are public. Never attach your backup, logs or session folder.")
-                .foregroundStyle(amber)
+                .foregroundStyle(accent)
         }
     }
 

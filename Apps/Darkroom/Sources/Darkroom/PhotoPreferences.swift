@@ -16,7 +16,7 @@ struct PhotoPreferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Personal selection").font(.title.bold())
+            Text("Personal selection").font(Studio.headline(28))
             Text("Teach Darkroom which photos you prefer. Future automatic edits can favor similar light, color and composition. Your reviewed Dial In sequence always keeps its order.")
                 .fixedSize(horizontal: false, vertical: true)
             Toggle("Use my preferences for automatic edits", isOn: Binding(
@@ -71,7 +71,7 @@ struct PhotoPreferences: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }.disabled(working)
         }
-        .padding(24).frame(width: 495)
+        .padding(24).frame(width: 495).background(Studio.paper)
         .interactiveDismissDisabled(working)
         .task { state = await Taste.shared.status() }
         .confirmationDialog("Erase learned preferences and disable personalization?", isPresented: $reset, titleVisibility: .visible) {
