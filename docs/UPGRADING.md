@@ -8,6 +8,8 @@ Existing public Swift declarations, CLI command names and firmware permissions a
 
 The website has its own deployment. An older cached editor may still report that a v2 archive lacks a name. The archive checker works locally, independently of the website.
 
+**Apps with RAW test doubles.** If you are coming from an older SDK and a simulated render now rejects a header-only RAF, check the outermost transport. Use `SimulatedRAWTransport` only on a fully in-memory implementation that cannot forward to hardware. For a production wrapper tested with a fake backend, use the [structured test fixture](../Tests/FujiKitTests/RawTransportTests.swift) on that fake. Never upload a synthetic file to a camera.
+
 ## From 0.9.0 to 0.9.1
 
 `0.9.1` preserves all `0.9.0` public declarations and labeled call sites, with no new dependencies and no changes to the firmware allowlist or tether release policy. (If your code stores an unlabeled function reference like `let opener = transport.open`, disambiguate it as `transport.open(timeout:)` due to the additive `catalogTimeout:` overload.)

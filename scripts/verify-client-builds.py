@@ -44,6 +44,26 @@ def verify(args, work):
     if args.koma:
         app = work / "koma"
         export(args.koma, KOMA, app)
+        if args.koma_simulated_raw:
+            # Koma wraps both real and fake transports. Keep that wrapper and every
+            # production check intact. Use our adapter-test fixture in the test target.
+            fixture = app / "KomaTests/USBSlotTests.swift"
+            old = 'FakeRawConvCamera.tinyRAF(model: "X100VI").write(to: rafURL)'
+            source = fixture.read_text()
+            tests = (work / "fujikit/Tests/FujiKitTests/RawTransportTests.swift").read_text()
+            helper = re.search(r"^func testRAFSections\(.*?^}", tests, re.M | re.S)
+            fake = (work / "fujikit/Sources/FujiKit/RawConv/FakeRawConvCamera.swift").read_text()
+            jpeg = re.search(r"^    private static func sampleJPEG\(.*?^    }", fake, re.M | re.S)
+            stub = "FakeRawConvCamera.tinyJPEG(width: 3888, height: 2592)"
+            if (source.count(old) != 1 or source.count(stub) != 1 or not helper or not jpeg
+                    or "FakeUSBPTPTransport" not in source):
+                raise SystemExit("Unexpected Koma or FujiKit test fixture")
+            source = source.replace(old, "testRAFSections().write(to: rafURL)")
+            source = source.replace(stub, "sampleJPEG(width: 3888, height: 2592)")
+            fixture.write_text("import CoreGraphics\nimport ImageIO\n" + source
+                               + "\nprivate " + helper.group() + "\n"
+                               + jpeg.group().replace("private static func", "private func") + "\n")
+            print("Koma test-only migration: structured test RAF and decodable grayscale JPEG", flush=True)
         project = app / "Koma.xcodeproj"
         manifest = project / "project.pbxproj"
         source, n = re.subn(
@@ -72,7 +92,11 @@ if __name__ == "__main__":
     parser.add_argument("--cassini", type=Path, help="local Cassini git repository with v0.4.0")
     parser.add_argument("--koma", type=Path, help="local Koma git repository with v1.0.0")
     parser.add_argument("--simulator", help="optional disposable iOS simulator UDID for Koma tests")
+    parser.add_argument("--koma-simulated-raw", action="store_true",
+                        help="use FujiKit's structured test RAF and decodable JPEG in Koma 1.0.0's simulated render")
     args = parser.parse_args()
+    if args.koma_simulated_raw and not (args.koma and args.simulator):
+        parser.error("--koma-simulated-raw requires both --koma and --simulator")
     if not (args.cassini or args.koma) or (args.simulator and not args.koma):
         parser.error("Specify --cassini or --koma. A simulator requires --koma.")
     if args.simulator and not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", args.simulator):

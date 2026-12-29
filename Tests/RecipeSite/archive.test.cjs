@@ -1,7 +1,9 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const tool = require('../../site/recipes/exchange.js');
+const path = require('node:path');
+const site = path.resolve(process.env.FUJIKIT_SITE_DIR || path.join(__dirname, '../../site'));
+const tool = require(path.join(site, 'recipes/exchange.js'));
 const v1 = require('../../conformance/recipe-v1/vectors.json').vectors;
 const sample = require('../../conformance/recipe-archive-v2/examples/white-priority.json');
 

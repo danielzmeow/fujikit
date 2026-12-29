@@ -51,3 +51,5 @@ python3 -B scripts/verify-client-builds.py --cassini ../cassini --koma ../Koma
 ```
 
 Run the clients at their original pins separately to establish a baseline. A passing result is a check against those snapshots only. It does not establish hardware support or adoption.
+
+Koma 1.0.0 pins an SDK older than the RAW payload checks. Its shared transport can wrap physical devices. Its simulated render test uses a header-only RAF and an undecodable JPEG. Public 0.9.1 already rejects the RAF. Run the unchanged tests first. For a second run add `--koma-simulated-raw` alongside `--simulator`. The temporary **test** target uses the same sectioned fixture as [FujiKit’s in-memory adapter tests](Tests/FujiKitTests/RawTransportTests.swift) and the grayscale JPEG generator in [FakeRawConvCamera](Sources/FujiKit/RawConv/FakeRawConvCamera.swift). The test assertions, client application, SDK and transport gates stay unchanged. Record these results separately. Never send a synthetic file to a camera or mark a physical, forwarding or switchable transport as simulated.
