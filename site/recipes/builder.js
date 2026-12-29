@@ -215,8 +215,39 @@
     byID('main').scrollIntoView();
   }
 
-  function listContents(text, kind) {
-    const doc = exchange.parse(text);
+  function showArchive(doc) {
+    const { recipe, extras } = doc;
+    const contents = byID('contents');
+    byID('summary').textContent = 'Recipe Archive v2 · Download keeps the complete archive.';
+    contents.append(element('h3', recipe.name || 'Untitled'),
+      element('p', [recipe.film_sim, extras.white_balance ?? recipe.white_balance,
+        extras.dynamic_range ?? recipe.dynamic_range].join(' · '), 'note'));
+    const edit = button('Edit a v1 copy', () => importLook(recipe), 'link');
+    const changes = Object.entries(extras);
+    if (changes.length) {
+      const names = {
+        white_balance: 'White balance', dynamic_range: 'Dynamic range',
+        smooth_skin: 'Smooth Skin', d_range_priority: 'D-Range Priority',
+        mono_wc: 'Monochrome warm / cool', mono_mg: 'Monochrome magenta / green',
+      };
+      const list = element('ul');
+      for (const [key, value] of changes) {
+        const fallback = Object.hasOwn(recipe, key) ? recipe[key] : 'omitted';
+        list.append(element('li', names[key] + ' · ' + value + ' → ' + fallback));
+      }
+      const label = element('label');
+      const consent = element('input');
+      consent.type = 'checkbox';
+      label.append(consent, ' Make a v1 copy with these changes');
+      edit.disabled = true;
+      consent.addEventListener('change', () => { edit.disabled = !consent.checked; });
+      contents.append(element('p', 'The v1 copy would change or drop these settings.'), list, label);
+    }
+    contents.append(edit);
+  }
+
+  function listContents({kind, doc}) {
+    if (kind === 'archive') return showArchive(doc);
     const looks = kind === 'recipe' ? [doc] : kind === 'list' ? doc : doc.looks;
     const labels = {recipe:'Recipe', list:'Recipe list', day_plan:'Day plan', moment_plan:'Moment plan'};
     byID('summary').textContent = labels[kind] + ' · ' + looks.length + (looks.length === 1 ? ' look' : ' looks');
@@ -260,17 +291,19 @@
     }
     try {
       if (checking && fileIssue) throw Error(fileIssue);
-      const text = checking ? pasted.value :
+      const text = checking ? (openedText ?? pasted.value) :
         exchange.build(Object.fromEntries(new FormData(form)), drafts[preset.selectedIndex].original);
-      const {count, kind} = exchange.validate(text);
-      if (checking) listContents(text, kind);
-      status.textContent = 'Valid v1 JSON · ' + count + (count === 1 ? ' look' : ' looks');
+      const review = exchange.inspect(text);
+      if (checking) listContents(review);
+      const archive = review.kind === 'archive';
+      status.textContent = archive ? 'Valid Recipe Archive v2' :
+        'Valid v1 JSON · ' + review.count + (review.count === 1 ? ' look' : ' looks');
       status.className = 'valid';
       preview.textContent = checking ? '' : text;
       preview.hidden = checking;
       byID('invalid').hidden = true;
       byID('download').disabled = byID('copy').disabled = false;
-      return text;
+      return { text, archive };
     } catch (e) {
       if (checking && fileIssue) {
         byID('summary').textContent = pasted.value ?
@@ -300,23 +333,28 @@
     update();
   }
 
+  // A textarea normalizes CRLF. Keep the original bytes for unedited exports.
+  let openedText;
   let revision = 0;
   let fileIssue = '';
   async function readFile(file) {
     if (!file) return;
     const current = ++revision;
-    // Never export or offer to edit the previous file while replacing it.
+    // Keep the previous file disabled even if switching modes cancels this read.
+    fileIssue = 'File loading was interrupted. Open the file again.';
     byID('download').disabled = byID('copy').disabled = true;
     byID('contents').replaceChildren();
     byID('extract-help').hidden = true;
     byID('summary').textContent = 'Reading file…';
+    status.className = '';
     status.textContent = '';
     feedback.textContent = '';
     try {
       if (file.size > 1048576) throw Error('Keep the file at or below 1 MiB.');
       const bytes = await file.arrayBuffer();
       if (current !== revision || !form.hidden) return;
-      pasted.value = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
+      openedText = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
+      pasted.value = openedText;
       fileIssue = '';
       update();
       pasted.focus({preventScroll:true});
@@ -351,6 +389,7 @@
   byID('example').addEventListener('click', () => {
     revision++;
     fileIssue = '';
+    openedText = undefined;
     pasted.value = JSON.stringify(exchange.presets, null, 2);
     update();
     pasted.focus({preventScroll:true});
@@ -362,14 +401,14 @@
     if (event.target === preset) return;
     update();
   });
-  pasted.addEventListener('input', () => { revision++; fileIssue = ''; update(); });
+  pasted.addEventListener('input', () => { revision++; openedText = undefined; fileIssue = ''; update(); });
   preset.addEventListener('change', () => selectDraft(false));
   byID('reset').addEventListener('click', () => selectDraft(true));
   byID('copy').addEventListener('click', async () => {
-    const text = update();
-    if (!text) return;
+    const file = update();
+    if (!file) return;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(file.text);
       feedback.textContent = 'Copied to the clipboard.';
     } catch {
       if (form.hidden) {
@@ -386,17 +425,17 @@
     }
   });
   byID('download').addEventListener('click', () => {
-    const text = update();
-    if (!text) return;
-    const url = URL.createObjectURL(exchange.download(text));
+    const file = update();
+    if (!file) return;
+    const url = URL.createObjectURL(exchange.download(file.text, {archive: file.archive}));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'fujikit-recipe.json';
+    link.download = file.archive ? 'fujikit-archive-v2.json' : 'fujikit-recipe.json';
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
-    feedback.textContent = 'Download requested · fujikit-recipe.json';
+    feedback.textContent = 'Download requested · ' + link.download;
   });
   selectDraft(false);
   byID('tool').hidden = false;

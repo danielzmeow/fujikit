@@ -69,6 +69,10 @@ The lab accepts `fuji-slots`, FujiKit CLI slot JSON, a single v2 archive and one
 
 When a name exceeds the slot format, the Lab shows the alias it will use in slot files. **Export recipe** keeps the full name. After reading a camera and opening another file, **Original camera backup** still saves the captured bank, even after disconnect. **Save imported slots** exports the displayed file separately. Save your camera backup before resetting the demo, connecting another camera or closing the tab.
 
+To open an exported recipe in the matching Recipe Exchange editor, choose **Check JSON** and **Open file**. Download keeps the v2 archive intact. To use the v1 editor, review any settings that would change or disappear, then choose **Edit a v1 copy**.
+
+From `browser/`, `npm run test:browser` checks the offline Lab and the editor in Chrome with network access disabled. Set `FUJIKIT_SITE_DIR` to the absolute path of a staged Pages directory to check its `lab/` and `recipes/` builds together.
+
 ## Connect an X100VI
 
 Use a desktop Chromium browser with WebUSB on HTTPS or localhost. Select **USB RAW CONV./BACKUP RESTORE**, use a data cable and quit other camera software. A system driver can prevent a browser from claiming the interface. Start the picker from a user action. This preview recognizes X100VI firmware **1.10, 1.31 and 1.32**. Other versions and models permit identification only. Allow access only to an app you trust.

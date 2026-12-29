@@ -1,4 +1,8 @@
 // Run against the self-contained distribution, in an isolated local Chromium profile.
+import { pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { join } from 'node:path'
+import { checkHandoff } from './check-handoff.mjs'
 import { chromium } from 'playwright-core'
 import { build } from 'esbuild'
 import assert from 'node:assert/strict'
@@ -9,6 +13,7 @@ const browser = await chromium.launch(
 )
 try {
   const page = await browser.newPage({ viewport: { width: 1220, height: 990 } })
+  await page.context().setOffline(true)
   page.setDefaultTimeout(10000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -18,7 +23,8 @@ try {
   page.on('request', (req) => {
     if (!req.url().startsWith('file:')) errors.push(req.url())
   })
-  const lab = new URL('../dist/FujiKit-Lab.html', import.meta.url)
+  const site = process.env.FUJIKIT_SITE_DIR
+  const lab = site ? pathToFileURL(join(site, 'lab/index.html')) : new URL('../dist/FujiKit-Lab.html', import.meta.url)
   assert.ok((await readFile(lab, 'utf8')).includes('Recipe workbench'))
   await page.goto(lab.href)
   await page.locator('.slot').first().waitFor()
@@ -68,8 +74,16 @@ try {
   await page.click('#test')
   await page.locator('#report.good').waitFor()
   await screenshot('desktop')
+  const downloads = []
   async function download(selector, expectedName) {
+    // Chromium drops rapid bursts of scripted downloads. Pace the fixture
+    // loop, keeping each second well below the browser's burst limit.
+    if (downloads.length >= 7) {
+      const wait = downloads.shift() + 1100 - performance.now()
+      if (wait > 0) await delay(wait)
+    }
     const [event] = await Promise.all([page.waitForEvent('download'), page.click(selector)])
+    downloads.push(performance.now())
     if (expectedName) assert.equal(event.suggestedFilename(), expectedName)
     return readFile(await event.path())
   }
@@ -197,6 +211,7 @@ try {
     await page.evaluate(() => window.commands.some((c) => c.startsWith('set d18d') || c === '100b')),
     false
   )
+  await checkHandoff(page, download, site)
   assert.deepEqual(errors, [])
   console.log(
     'Chrome lab passed. Two viewports, six scenarios, batch, local downloads and imports, no network.'
