@@ -117,9 +117,15 @@ See the release notes or build a local copy from source.
 
 https://github.com/maam00/fujikit/tree/main/Apps/Darkroom
 EOF
-echo "Creating disk image"
-hdiutil create -format UDZO -fs HFS+ -volname "FujiKit Darkroom" \
-  -nospotlight -srcfolder "$image" "$dmg"
+# A direct compressed create can return success with an unreadable image.
+# Finalize the filesystem before compression. Keep the intermediate out of release assets.
+echo "Creating disk image filesystem"
+hdiutil create -format UDRW -fs HFS+ -volname "FujiKit Darkroom" \
+  -nospotlight -srcfolder "$image" "$work/filesystem.dmg"
+echo "Compressing disk image"
+hdiutil convert "$work/filesystem.dmg" -format UDZO -o "$dmg"
+# Never submit an unreadable disk image. Reverify the final signed or stapled bytes below.
+if [[ -n "$identity" ]]; then hdiutil verify -nocache "$dmg"; fi
 if [[ -n "$identity" ]]; then
   codesign --force --timestamp --sign "$identity" --identifier dev.fujikit.darkroom.diskimage "$dmg"
   codesign --verify --strict "$dmg"
@@ -129,7 +135,7 @@ if [[ "$notarize" == 1 ]]; then
   spctl --assess --type open --context context:primary-signature "$dmg"
 fi
 echo "Verifying disk image before mount"
-hdiutil verify "$dmg"
+hdiutil verify -nocache "$dmg"
 echo "Mounting disk image for comparison"
 hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$mount" "$dmg"
 mounted=1
