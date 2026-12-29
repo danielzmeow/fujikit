@@ -27,3 +27,17 @@ git fetch origin gh-pages
 git archive origin/gh-pages demo looks | tar -xf - -C site
 node --test Tests/RecipeSite/*.test.cjs
 ```
+
+### Check an assembled website before publication
+
+Build the browser kit and stage a fresh directory. These commands read the existing Pages branch for reviewed gallery files and the sensor page. They never publish. Use the same tested directory for a future release. Copying just `site/` would lose the generated assets.
+
+```sh
+git fetch origin gh-pages
+(cd browser && npm ci --ignore-scripts && npm test && node scripts/check-lab.mjs)
+export FUJIKIT_SITE_DIR="$(mktemp -d)/public-site"
+python3 -B scripts/stage-site.py "$FUJIKIT_SITE_DIR"
+node --test Tests/RecipeSite/*.test.cjs
+(cd browser && node scripts/check-lab.mjs)
+unset FUJIKIT_SITE_DIR
+```

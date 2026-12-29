@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const tool = require('../../site/recipes/exchange.js');
+const site = path.resolve(process.env.FUJIKIT_SITE_DIR || path.join(__dirname, '../../site'));
+const tool = require(path.resolve(site, 'recipes/exchange.js'));
 const example = require('../../examples/recipes/classic-chrome-day.json');
 const vectors = require('../../conformance/recipe-v1/vectors.json');
 const schema = require('../../conformance/recipe-v1/schema.json');
@@ -62,7 +63,7 @@ test('rejects oversized, malformed, unknown and ambiguous payloads', () => {
 });
 
 test('recipe page has no external scripts, remote requests or HTML injection sinks', () => {
-  const read = file => fs.readFileSync(path.join(__dirname, '../../site/recipes', file), 'utf8');
+  const read = file => fs.readFileSync(path.join(site, 'recipes', file), 'utf8');
   assert.match(read('index.html'), /connect-src 'none'/);
   assert.doesNotMatch(read('index.html'), /(?:src=|stylesheet" href=")https?:/);
   assert.doesNotMatch(read('builder.js') + read('exchange.js'), /innerHTML|insertAdjacentHTML|fetch\(|XMLHttpRequest|sendBeacon|localStorage/);

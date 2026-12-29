@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const base = path.resolve(__dirname, '../../site');
+const base = path.resolve(process.env.FUJIKIT_SITE_DIR || path.join(__dirname, '../../site'));
 const samples = path.resolve(__dirname, '../../Apps/Darkroom/Sample');
 const read = p => fs.readFileSync(path.join(base, p));
 const text = p => read(p).toString();
@@ -106,7 +106,7 @@ test('the project site stays usable on a repository subpath and loads only local
 });
 
 test('the toolkit links every verified USB record and only those records', () => {
-  const directory = path.join(base, '../records/verified');
+  const directory = path.resolve(__dirname, '../../records/verified');
   const entries = fs.readdirSync(directory).filter(file => file.endsWith('.json')).sort();
   const links = [...text('index.html').matchAll(/href="https:\/\/github\.com\/maam00\/fujikit\/blob\/main\/records\/verified\/([^"]+)">([^<]+)</g)];
   assert.deepEqual(links.map(link => decodeURIComponent(link[1])).sort(), entries);

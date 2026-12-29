@@ -46,7 +46,7 @@ jobs:
           swift test --package-path PreviewKit
 
       - name: Check the public Swift API against the released SDK
-        run: swift package diagnose-api-breaking-changes v0.9.0 --products FujiKit
+        run: swift package diagnose-api-breaking-changes v0.9.1 --products FujiKit
 
       - name: Build CLI with embedded Info.plist
         run: make build
@@ -91,8 +91,7 @@ jobs:
         run: python3 -B -m unittest discover -s examples/usb_catalog -p 'test_*.py'
 
   experimental-browser:
-    name: Experimental WebUSB SDK and virtual lab (manual)
-    if: github.event_name == 'workflow_dispatch'
+    name: Browser SDK, virtual camera and assembled website
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -107,6 +106,15 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node scripts/check-lab.mjs
+      - name: Verify the assembled Pages artifact with the reviewed media
+        working-directory: .
+        env:
+          FUJIKIT_SITE_DIR: ${{ runner.temp }}/public-site
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/gh-pages:refs/remotes/origin/gh-pages
+          python3 -B scripts/stage-site.py "$FUJIKIT_SITE_DIR"
+          node --test Tests/RecipeSite/*.test.cjs
+          cd browser && node scripts/check-lab.mjs
       - run: npm run kit
       - name: Verify offline kit in a separate folder
         run: |
