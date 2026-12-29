@@ -41,3 +41,13 @@ node --test Tests/RecipeSite/*.test.cjs
 (cd browser && node scripts/check-lab.mjs)
 unset FUJIKIT_SITE_DIR
 ```
+
+### Check downstream clients locally
+
+On a Mac with Xcode, supply local git clones containing [Cassini 0.4.0](https://github.com/charlesbeaumont/cassini/tree/v0.4.0) and [Koma 1.0.0](https://github.com/danielzmeow/Koma/tree/v1.0.0). Review their test code first. This opt-in command exports pinned snapshots and the current **committed** FujiKit HEAD to temporary directories. It runs Cassini’s offline tests, builds Koma for Mac and iOS, and compiles its iOS tests. Add `--simulator <disposable-UDID>` to run Koma’s tests in a dedicated simulator. It does not sign a distribution or modify the source clones.
+
+```sh
+python3 -B scripts/verify-client-builds.py --cassini ../cassini --koma ../Koma
+```
+
+Run the clients at their original pins separately to establish a baseline. A passing result is a check against those snapshots only. It does not establish hardware support or adoption.
