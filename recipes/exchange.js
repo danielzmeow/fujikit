@@ -356,8 +356,7 @@ const RecipeExchangeV1 = (() => {
     }
   }
 
-  function validate(text) {
-    const doc = parse(text);
+  function validateV1(doc) {
     let kind = 'recipe', looks = [doc];
     if (Array.isArray(doc)) {
       kind = 'list';
@@ -377,18 +376,70 @@ const RecipeExchangeV1 = (() => {
     return { kind, count: looks.length };
   }
 
-  function download(text) {
-    validate(text);
+  // Keep the v1 validator strict. The site inspector can open either format.
+  function validate(text) {
+    return validateV1(parse(text));
+  }
+
+  const archiveFormat = 'fujikit.recipe-archive.v2';
+  const effects = ['Off', 'Weak', 'Strong'];
+  const mono = value => Number.isInteger(value) && Math.abs(value) <= 18;
+  const checks = {
+    white_balance: (v, r) => r.white_balance === 'Auto' && ['Auto White Priority', 'Underwater'].includes(v),
+    dynamic_range: (v, r) => r.dynamic_range === 'DR100' && v === 'Auto',
+    smooth_skin: v => effects.includes(v),
+    d_range_priority: v => v === 'Auto' || effects.includes(v),
+    mono_wc: mono, mono_mg: mono,
+  };
+
+  function checkedArchive(doc) {
+    if (doc?.format !== archiveFormat || Object.keys(doc).length !== 3 ||
+        typeof doc.recipe?.why !== 'string' || !doc.extras ||
+        typeof doc.extras !== 'object' || Array.isArray(doc.extras)) {
+      throw Error('Expected a complete Recipe Archive v2.');
+    }
+    look(doc.recipe, 'Archived recipe', false);
+    for (const [key, value] of Object.entries(doc.extras)) {
+      if (!Object.hasOwn(checks, key) || !checks[key](value, doc.recipe)) {
+        throw Error('Invalid archive extra or fallback.');
+      }
+    }
+    return doc;
+  }
+
+  function parseArchive(text) {
+    return checkedArchive(parse(text));
+  }
+
+  function inspect(text) {
+    const doc = parse(text);
+    if (doc && Object.hasOwn(doc, 'format')) {
+      return { kind: 'archive', count: 1, doc: checkedArchive(doc) };
+    }
+    return { ...validateV1(doc), doc };
+  }
+
+  function download(text, { archive = false } = {}) {
+    if (archive) parseArchive(text);
+    else validate(text);
     return new Blob([text], { type: 'application/json;charset=utf-8' });
   }
 
-  function build(values) {
+  function build(values, original) {
     const recipe = {};
     for (const key of Object.keys(fields)) {
       const spec = rule(key);
       const value = values[key];
-      if (key === 'kelvin' && values.white_balance !== 'Kelvin') recipe[key] = 0;
-      else if (key === 'kelvin' || spec.minimum !== undefined) {
+      if (key === 'kelvin' && values.white_balance !== 'Kelvin') {
+        // Disabled controls are absent from FormData. An imported non-Kelvin
+        // recipe can still carry a dormant temperature worth preserving.
+        recipe[key] = original && original.white_balance !== 'Kelvin' ? original.kelvin : 0;
+      } else if (key === 'why' && original) {
+        // Textareas normalize CRLF. Preserve untouched text and distinguish
+        // an absent optional note from an explicitly empty one.
+        if (value === '' && !Object.hasOwn(original, key)) continue;
+        recipe[key] = value === original.why?.replace(/\r\n?/g, '\n') ? original.why : value;
+      } else if (key === 'kelvin' || spec.minimum !== undefined) {
         if (typeof value !== 'string' || !/^-?\d+(?:\.[05]0*)?$/.test(value)) throw Error('Enter a valid number for ' + key + '.');
         recipe[key] = Number(value);
       } else recipe[key] = value;
@@ -399,6 +450,6 @@ const RecipeExchangeV1 = (() => {
     return text;
   }
 
-  return { parse, validate, presets, rules, rule, build, download };
+  return { parse, validate, presets, rules, rule, build, download, archiveFormat, parseArchive, inspect };
 })();
 if (typeof module !== 'undefined') module.exports = RecipeExchangeV1;
