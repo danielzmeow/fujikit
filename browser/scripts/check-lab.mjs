@@ -68,8 +68,9 @@ try {
   await page.click('#test')
   await page.locator('#report.good').waitFor()
   await screenshot('desktop')
-  async function download(selector) {
+  async function download(selector, expectedName) {
     const [event] = await Promise.all([page.waitForEvent('download'), page.click(selector)])
+    if (expectedName) assert.equal(event.suggestedFilename(), expectedName)
     return readFile(await event.path())
   }
   await page.click('[data-view=recipe]')
@@ -83,14 +84,25 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.slot').length === 3)
   await page.locator('.slot').nth(1).click()
   assert.deepEqual(parseArchive(await download('#export')).recipe, JSON.parse(pack)[1])
-  for (const [bytes, count] of [
-    [recipe, 1],
-    [cli, 7],
-    [Buffer.from(JSON.stringify(JSON.parse(pack)[0])), 1],
-    [original, 7],
+  const longName = { ...JSON.parse(pack)[0], name: 'Lumière d’été at the harbour in Amsterdam' }
+  await page.setInputFiles('#json', {
+    name: 'summer.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(longName)),
+  })
+  await page.waitForFunction(() => document.querySelector('#name').textContent.includes('Lumière'))
+  assert.equal(parseArchive(await download('#export')).recipe.name, longName.name)
+  assert.equal(parseBackup(await download('#backup')).slots[0].name, 'Look 1')
+  assert.match(await page.innerText('#review'), /full name/)
+  for (const [name, bytes, count] of [
+    ['archive.json', recipe, 1],
+    ['cli.json', cli, 7],
+    ['single.json', Buffer.from(JSON.stringify(JSON.parse(pack)[0])), 1],
+    ['original.json', original, 7],
   ]) {
-    await page.setInputFiles('#json', { name: 'backup.json', mimeType: 'application/json', buffer: bytes })
-    await page.waitForFunction((n) => document.querySelectorAll('.slot').length === n, count)
+    await page.setInputFiles('#json', { name, mimeType: 'application/json', buffer: bytes })
+    await page.waitForFunction((n) => document.getElementById('status').textContent === n, name)
+    assert.equal(await page.locator('.slot').count(), count)
   }
   await page.setInputFiles('#json', {
     name: 'bad.json',
@@ -147,6 +159,13 @@ try {
   await page.addScriptTag({ content: stub.outputFiles[0].text })
   await page.click('#connect')
   await page.waitForFunction(() => document.getElementById('mode').textContent.includes('Physical'))
+  const initialBank = await download('#backup-mobile', 'fuji-slots.json')
+  assert.equal(parseBackup(initialBank).slots.length, 7)
+  await page.setInputFiles('#json', { name: 'custom.json', mimeType: 'application/json', buffer: pack })
+  await page.locator('#camera-file-mobile').waitFor()
+  assert.match(await page.innerText('#backup-mobile'), /imported slots/i)
+  assert.equal(parseBackup(await download('#backup-mobile', 'imported-fuji-slots.json')).slots.length, 3)
+  assert.deepEqual(await download('#camera-file-mobile', 'camera-fuji-slots.json'), initialBank)
   await page.click('[data-view=batch]')
   await page.setInputFiles('#raw', {
     name: 'bad.RAF',
@@ -168,6 +187,12 @@ try {
     console.log('Local RAF exercised two looks on a USB double. Two gray placeholders and receipt in memory.')
   }
   await page.click('#connect')
+  assert.deepEqual(await download('#camera-file-mobile', 'camera-fuji-slots.json'), initialBank)
+  await page.setViewportSize({ width: 1220, height: 990 })
+  assert.deepEqual(await download('#camera-file'), initialBank)
+  await page.click('#reset')
+  await page.locator('#camera-file').waitFor({state: 'hidden'})
+  assert.equal(parseBackup(await download('#backup')).slots.length, 7)
   assert.equal(
     await page.evaluate(() => window.commands.some((c) => c.startsWith('set d18d') || c === '100b')),
     false

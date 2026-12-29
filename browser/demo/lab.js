@@ -20,6 +20,7 @@ const node = (tag, text) => {
   return n
 }
 let camera,
+  cameraBackup,
   backup,
   current,
   imported,
@@ -160,14 +161,14 @@ el('copy').onclick = async () => {
     el('copy').textContent = 'Code selected. Copy to clipboard.'
   }
 }
-for (const name of ['backup', 'cli']) el(name + '-mobile').onclick = () => el(name).click()
+for (const name of ['backup', 'cli', 'camera-file']) el(name + '-mobile').onclick = () => el(name).click()
 
 function inspect(item) {
   current = item
   archive = undefined
   for (const itemButton of el('list').children)
     itemButton.setAttribute('aria-pressed', String(itemButton.value === String(item.number)))
-  el('name').textContent = item.name || 'Unnamed'
+  el('name').textContent = imported?.[item.number - 1]?.recipe.name || item.name || 'Unnamed'
   el('slot').textContent = 'C' + item.number + '  /  ' + backup.model
   el('extra').replaceChildren()
   el('advanced').hidden = true
@@ -236,6 +237,11 @@ function display(doc, title, originals) {
   imported = originals
   backup = doc
   source = title
+  for (const suffix of ['', '-mobile']) {
+    el('camera-file' + suffix).hidden = !cameraBackup || cameraBackup === doc
+    el('backup' + suffix).textContent =
+      cameraBackup && cameraBackup !== doc ? 'Save imported slots ↓' : 'Save backup ↓'
+  }
   el('review').hidden = true
   el('model').textContent = doc.model
   el('status').textContent = (camera ? 'USB connected · ' : '') + source
@@ -302,6 +308,7 @@ async function demo() {
   }
   const fake = await connect({ usb: simulatedUSB(new SimulatedCamera()) })
   try {
+    cameraBackup = undefined
     display(await fake.backup(), 'Simulator · FW 1.32')
   } finally {
     await fake.close()
@@ -322,6 +329,7 @@ action('connect', async () => {
     if (!supported) throw new Error(model + ' ' + firmware + ' is identification only in this preview.')
     const doc = await device.backup()
     camera = device
+    cameraBackup = doc
     display(doc, 'Camera backup · FW ' + firmware)
   } catch (error) {
     await device.close().catch(() => {})
@@ -344,10 +352,14 @@ action(
     if (hint?.format === 'fujikit.recipe-archive.v2' || hint?.film_sim || Array.isArray(hint)) {
       originals = hint?.format ? [parseArchive(bytes)] : parseRecipes(bytes)
       const slots = originals.map((look, i) => {
-        const { slot, losses: changes } = archiveToSlot(look, i + 1, { allowLossy: true })
-        if (changes.length && !losses.length) losses.push('Recipe notes stay in the recipe export only')
+        const name = /^[ -~]{0,25}$/.test(look.recipe.name) ? look.recipe.name : 'Look ' + (i + 1)
+        const { slot } = archiveToSlot(look, i + 1, { allowLossy: true, name })
+        if (name !== look.recipe.name)
+          losses.push('C' + (i + 1) + ' uses “' + name + '” in slot files. Recipe export keeps the full name')
         return slot
       })
+      if (originals.some((look) => look.recipe.why))
+        losses.push('Recipe notes stay in the recipe export only')
       doc = { kind: 'fuji-slots', model: 'X100VI', slots }
     } else if (hint?.kind) doc = parseBackup(bytes)
     else if (hint?.slots) ({ backup: doc, losses } = fromCLIBackup(bytes, { allowLossy: true }))
@@ -361,7 +373,11 @@ action(
   'message',
   'change'
 )
-action('backup', () => saveJSON('fuji-slots.json', stringifyBackup(backup)))
+action('backup', () => {
+  const name = cameraBackup && cameraBackup !== backup ? 'imported-fuji-slots.json' : 'fuji-slots.json'
+  saveJSON(name, stringifyBackup(backup))
+})
+action('camera-file', () => saveJSON('camera-fuji-slots.json', stringifyBackup(cameraBackup)))
 action('cli', () => saveJSON('fuji-cli-slots.json', toCLIBackup(backup)))
 action('export', () => saveJSON('C' + current.number + '.recipe.json', stringifyArchive(archive)))
 el('fault').onchange = () => {

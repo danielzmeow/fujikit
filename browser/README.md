@@ -67,6 +67,8 @@ The default conversion refuses any loss. Review the returned list before using a
 
 The lab accepts `fuji-slots`, FujiKit CLI slot JSON, a single v2 archive and one to seven looks from [Recipe Exchange](https://maam00.github.io/fujikit/recipes/). Use `parseRecipes(bytes)` to convert a v1 look or pack into an ordered array of v2 archives. Recipe notes survive recipe export. Camera slots have no notes field. For day or moment plans, extract a look in the editor first. Slot names must be printable ASCII, up to 25 characters. A CLI export deliberately lacks a serial or firmware, so use it for offline conversion only. Inspect C1 using `fuji recipe-archive from-slot fuji-cli-slots.json 1`. The inverse SDK call is `fromCLIBackup`. Review any losses before discarding metadata.
 
+When a name exceeds the slot format, the Lab shows the alias it will use in slot files. **Export recipe** keeps the full name. After reading a camera and opening another file, **Original camera backup** still saves the captured bank, even after disconnect. **Save imported slots** exports the displayed file separately. Save your camera backup before resetting the demo, connecting another camera or closing the tab.
+
 ## Connect an X100VI
 
 Use a desktop Chromium browser with WebUSB on HTTPS or localhost. Select **USB RAW CONV./BACKUP RESTORE**, use a data cable and quit other camera software. A system driver can prevent a browser from claiming the interface. Start the picker from a user action. This preview recognizes X100VI firmware **1.10, 1.31 and 1.32**. Other versions and models permit identification only. Allow access only to an app you trust.
