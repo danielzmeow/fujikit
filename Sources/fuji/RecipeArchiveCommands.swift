@@ -4,7 +4,7 @@ import FujiKit
 
 /// File-only commands. Own the entire argument list, including the no-hardware adapter.
 @MainActor enum RecipeArchiveCommands {
-    private static let usage = """
+    static let usage = """
     fuji recipe-archive check ARCHIVE [--json]
     fuji recipe-archive pack RECIPE
     fuji recipe-archive from-photo PHOTO [--allow-loss]

@@ -123,6 +123,10 @@ enum CLI {
         color: 1, sharpness: -1, noiseReduction: -2, clarity: 0, why: "fuji write-test")
 
     static func run(_ args: [String]) async -> Int32 {
+        if let help = CLIHelp.resolve(args) {
+            print(help.text)
+            return help.status
+        }
         do {
             if args.first == "recipe-archive" { return RecipeArchiveCommands.run(Array(args.dropFirst())) }
             if args.contains("--lost-reply"), args.first != "shoot" {
@@ -286,7 +290,7 @@ enum CLI {
           qualify-usb \(USBQualification.flag) [--recipe look.json] [--backup f.json] [--out record.json]
           qualify-usb --restart-check --record record.json --backup f.json [\(USBQualification.flag)]
                                      the full USB write bar on C7 for firmware without verified writes (qualify-usb --help)
-          ble-trial-prepare | ble-trial-write | ble-trial-check | ble-trial-restore
+          ble-trial-prepare | ble-trial-write | ble-trial-check | ble-trial-restore | ble-trial-compare
                                      LAB ONLY: one reviewed Bluetooth single-slot write (ble-trial-write --help);
                                      production Bluetooth writes stay disabled
         options: --verbose  --timeout <s>  --catalog <s>  --backups <dir>
@@ -486,18 +490,19 @@ enum CLI {
         if o.positional.count >= 2 {
             let fileA = o.positional[0]
             let fileB = o.positional[1]
-            let a = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: fileA)), pathLabel: fileA)
-            let b = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: fileB)), pathLabel: fileB)
+            let a = try CLIRecipeInput.fields(fileA)
+            let b = try CLIRecipeInput.fields(fileB)
             let res = SlotDiff.compare(before: a, after: b, sourceA: fileA, sourceB: fileB)
             if asJSON { printJSON(res) } else { print(res.formattedText()) }
             return res.identical ? 0 : 3
         }
+        // Reject a mismatched local input before USB discovery or moving the slot cursor.
+        let target = try o.positional.first.map(CLIRecipeInput.fields)
         let backup = try await withCamera(o, quiet: asJSON) { cam -> SlotBackup in
             try await cam.backup()
         }
         let liveFields = backup.slots.map(SlotFields.init(snapshot:))
-        if let targetFile = o.positional.first {
-            let target = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: targetFile)), pathLabel: targetFile)
+        if let targetFile = o.positional.first, let target {
             let res = SlotDiff.compare(before: liveFields, after: target, sourceA: "\(backup.model) (live)", sourceB: targetFile)
             if asJSON { printJSON(res) } else { print(res.formattedText()) }
             return res.identical ? 0 : 3
@@ -534,7 +539,7 @@ enum CLI {
         guard o.positional.isEmpty, let slot = Int(o.values["--slot"] ?? "7"), (1...7).contains(slot) else { throw CameraError.invalid("--slot must be 1–7") }
         var look = testLook
         if let file = o.values["--recipe"] {
-            look = try Recipe.single(from: Data(contentsOf: URL(fileURLWithPath: file)), pathLabel: file)
+            look = try Recipe.single(from: CLIRecipeInput.read(file), pathLabel: file)
         }
         if let name = o.values["--name"] { look.name = name }
         try look.validate()
@@ -619,7 +624,7 @@ enum CLI {
         guard o.values["--slots"] == nil || o.values["--slot"] == nil else {
             throw CameraError.invalid("Choose either --slot or --slots. Nothing was written.")
         }
-        let looks = try SlotDiff.parseRecipes(from: Data(contentsOf: URL(fileURLWithPath: file)),
+        let looks = try SlotDiff.parseRecipes(from: CLIRecipeInput.read(file),
                                               pathLabel: file, rejectOverflow: true)
         for look in looks { try look.validate() }
 

@@ -12,12 +12,15 @@ extension CLI {
         let notices: [String]
     }
 
-    static func recipeCheck(_ o: Options) -> Int32 {
-        let usage = """
+    static let recipeCheckUsage = """
         fuji recipe-check <file.json> [--model MODEL [--firmware FW]] [--json]
-        Offline validation of every look and all plan metadata. Model checks slot restrictions.
+        Offline validation of v1 recipes and plan metadata. Model checks slot restrictions.
         Firmware also checks USB write qualification. No camera access or writes.
+        For v2 archives use fuji recipe-archive check <file.json>.
         """
+
+    static func recipeCheck(_ o: Options) -> Int32 {
+        let usage = recipeCheckUsage
         if o.flags.contains("--help") || o.flags.contains("-h") { print(usage); return 0 }
         do {
             try rejectUnknownFlags(o, allowed: ["--json", "--model", "--firmware"])
@@ -31,7 +34,7 @@ extension CLI {
                   let chunk = try file.read(upToCount: RecipeExchange.maximumBytes + 1 - data.count), !chunk.isEmpty {
                 data.append(chunk)
             }
-            let checked = try RecipeExchange.decode(data, model: model, firmware: firmware)
+            let checked = try RecipeExchange.decode(CLIRecipeInput.checked(data), model: model, firmware: firmware)
             var notices: [String] = []
             for (index, r) in checked.document.recipes.enumerated() {
                 let label = "Look \(index + 1)"

@@ -148,7 +148,7 @@ enum LiveCLI {
 
     static func lookLive(_ a: Args, _ argv: [String]) async throws {
         guard let file = a.positional.first else { throw CameraError.invalid("look-live needs a recipe .json\n\n\(usage)") }
-        let recipe = try Recipe.single(from: Data(contentsOf: URL(fileURLWithPath: file)), pathLabel: file)
+        let recipe = try Recipe.single(from: CLIRecipeInput.read(file), pathLabel: file)
         try recipe.validate()
         let only = try a.values["--only"].map(LiveLook.codes(forOnly:))
         let plan = LiveLook.plan(for: recipe, only: only)

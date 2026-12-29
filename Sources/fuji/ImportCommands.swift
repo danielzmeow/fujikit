@@ -196,7 +196,8 @@ enum ImportCLI {
             if a.values["--dest"] == nil {
                 a.values["--dest"] = FileManager.default.temporaryDirectory.appendingPathComponent("dialin-rehearsal-\(Int(Date().timeIntervalSince1970))").path
             }
-            print("REHEARSAL: fake X100VI on 127.0.0.1:\(port) (3 photos today + 1 RAF, 2 from yesterday). No Bluetooth, no network change.")
+            print("REHEARSAL: fake X100VI on 127.0.0.1:\(port) (3 JPEGs today + 1 synthetic RAF, 2 JPEGs from yesterday). No Bluetooth, no network change.")
+            print("The RAF is a test fixture. For real RAW files use fuji import-usb. The Wi-Fi gallery lists JPEGs only.")
         }
         let library = try library(a)
         let join = !rehearse && !a.flags.contains("--no-join") && host == FujiPTPIP.defaultHost

@@ -102,7 +102,7 @@ enum BLETrialCLI {
         }
         guard let slot = Int(try a.require("--slot")) else { throw CameraError.invalid("--slot must be a number 1–7") }
         let baseline = try Data(contentsOf: URL(fileURLWithPath: input))
-        let placement = try BLESlotTrialLab.placement(fromJSON: Data(contentsOf: URL(fileURLWithPath: try a.require("--recipe"))), slot: slot)
+        let placement = try BLESlotTrialLab.placement(fromJSON: CLIRecipeInput.read(a.require("--recipe")), slot: slot)
         let (file, review) = try BLESlotTrialLab.prepare(baseline: baseline, placement: placement)
         let out = try newPrivateDirectory(try a.require("--out"))
         try durable(baseline, out.appendingPathComponent("baseline.dat"))

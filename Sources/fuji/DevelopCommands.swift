@@ -101,7 +101,7 @@ enum DevelopCLI {
                   let size = info.fileSize, size <= RecipeExchange.maximumBytes else {
                 throw CameraError.invalid("Choose a regular Recipe Exchange file of at most 1 MiB.")
             }
-            let document = try RecipeExchange.decode(Data(contentsOf: path)).document
+            let document = try RecipeExchange.decode(CLIRecipeInput.checked(Data(contentsOf: path))).document
             return document.recipes.map(DevelopBatch.Look.init(recipe:))
         }
         var sample: URL?

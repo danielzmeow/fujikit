@@ -89,20 +89,20 @@ struct LiveMCPExecutor: MCPToolExecutor {
             let fileB = arguments["file_b"]?.stringValue
             let inlineRecipes = arguments["recipes"]
             if let fileA, let fileB {
-                let a = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: fileA)), pathLabel: fileA)
-                let b = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: fileB)), pathLabel: fileB)
+                let a = try CLIRecipeInput.fields(fileA)
+                let b = try CLIRecipeInput.fields(fileB)
                 let diff = SlotDiff.compare(before: a, after: b, sourceA: fileA, sourceB: fileB)
                 return try MCPToolResult.json(diff)
             }
             if let fileA, let inlineRecipes {
-                let a = try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: fileA)), pathLabel: fileA)
-                let b = try SlotDiff.loadSlotFields(from: try JSONEncoder().encode(inlineRecipes), pathLabel: "inline recipes")
+                let a = try CLIRecipeInput.fields(fileA)
+                let b = try SlotDiff.loadSlotFields(from: CLIRecipeInput.checked(JSONEncoder().encode(inlineRecipes)), pathLabel: "inline recipes")
                 let diff = SlotDiff.compare(before: a, after: b, sourceA: fileA, sourceB: "inline recipes")
                 return try MCPToolResult.json(diff)
             }
             // Resolve local inputs before starting USB discovery.
-            let target = try fileA.map { try SlotDiff.loadSlotFields(from: Data(contentsOf: URL(fileURLWithPath: $0)), pathLabel: $0) }
-                ?? inlineRecipes.map { try SlotDiff.loadSlotFields(from: JSONEncoder().encode($0), pathLabel: "inline recipes") }
+            let target = try fileA.map(CLIRecipeInput.fields)
+                ?? inlineRecipes.map { try SlotDiff.loadSlotFields(from: CLIRecipeInput.checked(JSONEncoder().encode($0)), pathLabel: "inline recipes") }
             let timeout = Duration.seconds(arguments["timeout_seconds"]?.intValue ?? 15)
             let backup = try await fetchBackup(timeout: timeout)
             let liveFields = backup.slots.map(SlotFields.init(snapshot:))
@@ -354,7 +354,7 @@ struct LiveMCPExecutor: MCPToolExecutor {
             } else if let recipes = input.recipes, input.recipes_path == nil {
                 data = try JSONEncoder().encode(recipes)
             } else { throw CameraError.invalid("Supply exactly one recipes_path or recipes.") }
-            let recipes = try SlotDiff.parseRecipes(from: data, pathLabel: input.recipes_path ?? "recipes", rejectOverflow: true)
+            let recipes = try SlotDiff.parseRecipes(from: CLIRecipeInput.checked(data), pathLabel: input.recipes_path ?? "recipes", rejectOverflow: true)
             // Validate file-backed inputs before opening a USB session for the snapshot.
             for recipe in recipes { try recipe.validate() }
             let slots = input.slots ?? Array(1...recipes.count)

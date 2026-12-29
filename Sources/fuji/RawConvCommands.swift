@@ -140,7 +140,7 @@ enum RawConvCLI {
         var variants: [RenderVariant] = []
         let wantUnchanged = a.flags.contains("--unchanged")
         if let r = a.values["--recipe"] {
-            let recipes = try SlotDiff.parseRecipes(from: Data(contentsOf: URL(fileURLWithPath: r)), pathLabel: r)
+            let recipes = try SlotDiff.parseRecipes(from: CLIRecipeInput.read(r), pathLabel: r)
             for recipe in recipes {
                 try recipe.validate()
                 variants.append(RenderVariant(name: RenderVariant.slug(recipe.name), label: recipe.name, kind: "recipe",

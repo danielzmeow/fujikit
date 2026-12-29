@@ -56,7 +56,7 @@ enum QualifyCLI {
         let qualify = o.flags.contains(flag)
         var look = USBQualification.testLook
         if let file = o.values["--recipe"] {
-            look = try JSONDecoder().decode(Recipe.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+            look = try JSONDecoder().decode(Recipe.self, from: CLIRecipeInput.read(file))
         }
         let full = o.flags.contains("--full")
         if o.flags.contains("--restart-check") {

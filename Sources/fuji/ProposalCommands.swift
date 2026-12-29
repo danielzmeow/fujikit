@@ -25,7 +25,7 @@ enum ProjectInput {
             if ["jpg", "jpeg", "raf"].contains(url.pathExtension.lowercased()) {
                 source = .extracted(try ExifReader.extractRecipe(from: url))
             } else {
-                let data = try Data(contentsOf: url)
+                let data = try CLIRecipeInput.checked(Data(contentsOf: url))
                 if let slots = try? SlotBackup.decode(data) {
                     source = .slot(try snapshot(slots))
                 } else if let recipe = try SlotDiff.parseRecipes(from: data, pathLabel: path).first {
@@ -34,7 +34,7 @@ enum ProjectInput {
             }
         } else if let inline, path == nil {
             guard inline.objectValue != nil else { throw CameraError.invalid("Expected a recipe object.") }
-            source = .recipe(try Recipe.single(from: JSONEncoder().encode(inline), pathLabel: "recipe"))
+            source = .recipe(try Recipe.single(from: CLIRecipeInput.checked(JSONEncoder().encode(inline)), pathLabel: "recipe"))
         } else {
             throw CameraError.invalid("Supply exactly one source_path or inline recipe.")
         }
@@ -71,13 +71,15 @@ extension LookProposal.Proposal {
 }
 
 extension CLI {
-    static func project(_ o: Options) throws -> Int32 {
-        let usage = """
+    static let projectUsage = """
         fuji project <file> --to <slot|rawconv|live|recipe> [--model MODEL] [--firmware FW]
           [--existing backup.json] [--slot 1-7] [--base-dr 100|200|400] [--strict] [--json]
         Offline. Reads JPEG, RAF, slot backup (default C1) or first recipe in JSON.
         Defaults to X100VI and a synthetic DR100 RAW base. Strict exits 2 for unresolved fields.
         """
+
+    static func project(_ o: Options) throws -> Int32 {
+        let usage = projectUsage
         if o.flags.contains("--help") || o.flags.contains("-h") { print(usage); return 0 }
         try rejectUnknownFlags(o, allowed: ["--to", "--model", "--firmware", "--existing", "--slot", "--base-dr", "--strict", "--json"])
         guard o.positional.count == 1, let target = o.values["--to"],
@@ -96,8 +98,10 @@ extension CLI {
         return o.flags.contains("--strict") && !result.isStrictSafe ? 2 : 0
     }
 
+    static let applyProposalUsage = "fuji apply-proposal <proposal.json> (--dry-run | --expect-digest SHA256) [--allow-dr-step-down] [--json]"
+
     static func applyProposal(_ o: Options) async throws -> Int32 {
-        let usage = "fuji apply-proposal <proposal.json> (--dry-run | --expect-digest SHA256) [--allow-dr-step-down] [--json]"
+        let usage = applyProposalUsage
         if o.flags.contains("--help") || o.flags.contains("-h") { print(usage); return 0 }
         try rejectUnknownFlags(o, allowed: ["--expect-digest", "--dry-run", "--json", "--allow-dr-step-down"])
         guard o.positional.count == 1 else { throw CameraError.invalid(usage) }
