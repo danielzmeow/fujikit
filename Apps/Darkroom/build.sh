@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the app, ZIP and drag-to-install disk image. No Apple submission by default.
 set -euo pipefail
+trap 'echo "Darkroom packaging failed at line $LINENO." >&2' ERR
 cd "$(dirname "$0")"
 identity="${DARKROOM_SIGN_IDENTITY:-}"
 notarize="${DARKROOM_NOTARIZE:-0}"
@@ -82,6 +83,7 @@ if [[ -n "$identity" ]]; then
 else
   codesign --force --sign - "$app"
 fi
+echo "Checking application signature and release paths"
 codesign --verify --strict "$app"
 ../../scripts/verify-release-paths.sh "$app"
 if [[ "$notarize" == 1 ]]; then
@@ -90,6 +92,7 @@ if [[ "$notarize" == 1 ]]; then
   spctl --assess --type execute "$app"
 fi
 
+echo "Checking ZIP and unpacked application"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 ../../scripts/verify-release-paths.sh "$zip"
 ditto -x -k "$zip" "$image"
@@ -114,6 +117,7 @@ See the release notes or build a local copy from source.
 
 https://github.com/maam00/fujikit/tree/main/Apps/Darkroom
 EOF
+echo "Creating disk image"
 hdiutil create -quiet -format UDZO -fs HFS+ -volname "FujiKit Darkroom" \
   -nospotlight -srcfolder "$image" "$dmg"
 if [[ -n "$identity" ]]; then
@@ -124,7 +128,9 @@ if [[ "$notarize" == 1 ]]; then
   submit_and_staple "$dmg" "$dmg"
   spctl --assess --type open --context context:primary-signature "$dmg"
 fi
+echo "Verifying disk image before mount"
 hdiutil verify -quiet "$dmg"
+echo "Mounting disk image for comparison"
 hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mount" "$dmg"
 mounted=1
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
@@ -132,6 +138,7 @@ cmp "$image/First Launch.txt" "$mount/First Launch.txt"
 codesign --verify --strict "$mount/FujiKit Darkroom.app"
 cmp "$app/Contents/MacOS/Darkroom" "$mount/FujiKit Darkroom.app/Contents/MacOS/Darkroom"
 if [[ "$notarize" == 1 ]]; then xcrun stapler validate "$mount/FujiKit Darkroom.app"; fi
+echo "Detaching verified disk image"
 hdiutil detach -quiet "$mount"
 mounted=0
 

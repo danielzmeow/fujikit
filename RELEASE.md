@@ -1,16 +1,12 @@
-## FujiKit 0.9.1 · Core transport hardening, data safety, and hardware-verified USB fixes
+## FujiKit 0.9.2 · Camera backups and predictable rehearsals
 
-A corrective release for the zero-dependency Swift 6 SDK (`FujiKit`) and macOS CLI (`fuji`), verified on physical X100VI (`fw 1.31`) USB hardware across backup, raw-PTP import, `qualify-usb` C7 write/readback/restore, and single/batch in-camera RAW conversion.
+- **Browser Lab.** Importing a look keeps the camera’s original backup available under its own filename. Long recipe names stay intact in the exported archive. Slot files show the temporary alias.
+- **Recipe editor.** Open archives from Lab and inspect extra settings without losing the original. A failed replacement disables export. Review changes before converting to v1.
+- **Swift.** Simulated slot loads check model restrictions and process targets in the same order as the USB adapter. An X-T4 simulator now rejects Reala Ace before the backup callback.
+- **CLI.** Request help without discovering a camera. Commands that need v1 recipes explain how to inspect a v2 archive first.
 
-- **Core safety fixes:** Descriptor-pinned `O_DIRECTORY | O_NOFOLLOW` traversal, post-`flock` `.part` validation, inode-bound resume ownership, Wi-Fi reconnect prefix checks, and SHA-256 receipts (`contentSHA256`) in `ImportLibrary` (`FolderSource` / `SourceDownload` / `PTPCardSource`); single-slot actor lock (`cursorBusy`), workflow-exclusive qualification binding, and upfront lossless-restore checks (refusing `DR Auto` before any write while preserving `D-Range Priority`) in `FujiCamera` / `USBQualification`; and validated persist-before-delete + cleanup-failure result preservation in `FujiRawConverter` / `SharedCameraSession`.
-- **macOS USB & additive `ImageCaptureTransport` hooks:** Accepts `ptpcamerad`-rewritten wire transaction IDs (`VERIFIED-HW 2026-12-27`, X100VI `fw 1.31`), adds `onChange`, `arrival`, `open(timeout:catalogTimeout:)` (skipping catalog wait on `<= .zero`), safe mode-switch replacement, FIFO delegate ordering, immediate `Task` cancellation, and wire-drained `SharedPTPTransport.closeSession()`.
-- **Runtime performance:** `PreviewKit` LUT rendering sped up via L1-resident O(1) axis indexing and multi-core tiling (**464 ms → 79 ms** on 12 MP end-to-end with 0 byte diff), `fuji import-usb --ptp` defaults to `--catalog 0` (skipping card-catalog stalls), and `FujiPTPIPTransport` uses a read cursor instead of copying the receive buffer per read.
-- **Compatibility & scope:** Preserves all `v0.9.0` public declarations, labeled call sites, and exact byte-identical [`conformance/qualify-usb.trace.json`](https://github.com/maam00/fujikit/blob/v0.9.1/conformance/qualify-usb.trace.json). See [UPGRADING.md](https://github.com/maam00/fujikit/blob/v0.9.1/docs/UPGRADING.md#from-090-to-091) and [SAFETY.md](https://github.com/maam00/fujikit/blob/v0.9.1/docs/SAFETY.md).
+The browser tools have a separate Pages deployment. The SDK and CLI retain their existing interfaces and firmware allowlist. Simulation does not qualify new hardware.
 
-### Install or upgrade the CLI
+For an existing Homebrew installation, run `brew upgrade maam00/tap/fuji`. For a new installation on Apple silicon with macOS 15 or newer, run `brew install maam00/tap/fuji`.
 
-~~~sh
-brew install maam00/tap/fuji
-~~~
-
-For an existing installation, run `brew upgrade maam00/tap/fuji`. The ad hoc signed CLI is for Apple silicon Macs. No new body or firmware gained USB write permissions in this release; Darkroom (`v0.7.1`) and browser/Android prototypes remain separate and experimental.
+[Upgrade notes](https://github.com/maam00/fujikit/blob/main/docs/UPGRADING.md) · [Camera support](https://github.com/maam00/fujikit/blob/main/docs/COMPATIBILITY.md) · [Recovery](https://github.com/maam00/fujikit/blob/main/docs/SAFETY.md)

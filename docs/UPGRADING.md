@@ -1,5 +1,13 @@
 # Upgrading an existing FujiKit client
 
+## From 0.9.1 to 0.9.2
+
+Existing public Swift declarations, CLI command names and firmware permissions are unchanged. If your UI tests use `MockCameraLink`, supply a recipe supported by the simulated model. Invalid values and unsupported simulations now fail before backup. Multiple destinations are reported in ascending slot order, matching the camera adapter. Keep using the slot number as the identifier.
+
+`fuji help <command>` and `fuji <command> --help` display help without opening a transport. Use `fuji help all` for the full reference. Use `fuji recipe-archive check FILE` for Lab exports. A v2 archive may contain settings that v1 cannot store. Keep the original and inspect the listed losses before requesting a conversion.
+
+The website has its own deployment. An older cached editor may still report that a v2 archive lacks a name. The archive checker works locally, independently of the website.
+
 ## From 0.9.0 to 0.9.1
 
 `0.9.1` preserves all `0.9.0` public declarations and labeled call sites, with no new dependencies and no changes to the firmware allowlist or tether release policy. (If your code stores an unlabeled function reference like `let opener = transport.open`, disambiguate it as `transport.open(timeout:)` due to the additive `catalogTimeout:` overload.)
