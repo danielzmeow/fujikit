@@ -118,7 +118,7 @@ See the release notes or build a local copy from source.
 https://github.com/maam00/fujikit/tree/main/Apps/Darkroom
 EOF
 echo "Creating disk image"
-hdiutil create -quiet -format UDZO -fs HFS+ -volname "FujiKit Darkroom" \
+hdiutil create -format UDZO -fs HFS+ -volname "FujiKit Darkroom" \
   -nospotlight -srcfolder "$image" "$dmg"
 if [[ -n "$identity" ]]; then
   codesign --force --timestamp --sign "$identity" --identifier dev.fujikit.darkroom.diskimage "$dmg"
@@ -129,9 +129,9 @@ if [[ "$notarize" == 1 ]]; then
   spctl --assess --type open --context context:primary-signature "$dmg"
 fi
 echo "Verifying disk image before mount"
-hdiutil verify -quiet "$dmg"
+hdiutil verify "$dmg"
 echo "Mounting disk image for comparison"
-hdiutil attach -quiet -nobrowse -noautoopen -readonly -mountpoint "$mount" "$dmg"
+hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$mount" "$dmg"
 mounted=1
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
 cmp "$image/First Launch.txt" "$mount/First Launch.txt"
