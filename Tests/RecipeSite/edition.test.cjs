@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const base = path.resolve(process.env.FUJIKIT_SITE_DIR || path.join(__dirname, '../../site'));
-const samples = path.resolve(__dirname, '../../Apps/Darkroom/Sample');
 const read = p => fs.readFileSync(path.join(base, p));
 const text = p => read(p).toString();
 const media = require('./demo-manifest.json');
@@ -19,29 +18,37 @@ test('demo links match the separate Pages assets and credited originals', () => 
     for (let i = 1; i <= 5; i++) expected.push('demo/' + layout + '/0' + i + '.jpg');
   }
   for (let i = 1; i <= 4; i++) expected.push('demo/spreads/print-' + i + '.jpg');
-  for (const file of fs.readdirSync(samples).filter(file => !file.startsWith('.'))) {
+  const html = text('darkroom.html');
+  assert.match(html, /href="demo\/photographs\/CREDITS\.txt"/);
+  const originals = [...html.matchAll(/href="demo\/photographs\/(iss\d+e\d+\.jpg)"/g)].map(m => m[1]);
+  assert.equal(originals.length, 8);
+  // Pin the reviewed Darkroom 0.7.1 sample independently of the Pages manifest.
+  // In its Sample directory run LC_ALL=C shasum -a 256 CREDITS.txt SHA256SUMS iss*.jpg | shasum -a 256
+  const lines = ['CREDITS.txt', 'SHA256SUMS', ...originals].sort().map(file => {
     const name = 'demo/photographs/' + file;
     expected.push(name);
-    assert.equal(media[name], digest(fs.readFileSync(path.join(samples, file))));
-  }
+    assert.match(media[name], /^[a-f0-9]{64}$/, name);
+    return media[name] + '  ' + file + '\n';
+  });
   assert.deepEqual(expected.sort(), Object.keys(media).sort());
+  assert.equal(digest(lines.join('')), 'e4453075602038496d3d340423aa143a9170ab4b721fb5b771fe61758fecb8f4');
 });
 
-// The generated gallery lives on gh-pages. Run the extra byte checks when staged locally.
-if (fs.existsSync(path.join(base, 'demo'))) test('the staged gallery matches all published hashes', () => {
-  for (const [name, hash] of Object.entries(media)) assert.equal(digest(read(name)), hash);
+// The source checkout omits the gallery. An explicitly staged site must include it.
+if (process.env.FUJIKIT_SITE_DIR || fs.existsSync(path.join(base, 'demo'))) test('the staged gallery matches all published hashes', () => {
+  for (const [name, hash] of Object.entries(media)) assert.equal(digest(read(name)), hash, name);
   const hashes = new Map();
   for (const line of text('demo/photographs/SHA256SUMS').trim().split('\n')) {
     const [hash, file] = line.split('  ');
     assert.match(file, /^iss\d+e\d+\.jpg$/);
-    const photo = read('demo/photographs/' + file);
-    assert.deepEqual(photo, fs.readFileSync(path.join(samples, file)));
-    assert.equal(createHash('sha256').update(photo).digest('hex'), hash);
+    assert.equal(media['demo/photographs/' + file], hash, file);
     hashes.set(file, hash);
   }
   assert.equal(hashes.size, 8);
   assert.deepEqual(fs.readdirSync(path.join(base, 'demo/photographs')).sort(), [...hashes.keys(), 'CREDITS.txt', 'SHA256SUMS'].sort());
-  assert.equal(text('demo/photographs/CREDITS.txt'), fs.readFileSync(path.join(samples, 'CREDITS.txt'), 'utf8'));
+  const credits = text('demo/photographs/CREDITS.txt');
+  const credited = [...credits.matchAll(/^https:\/\/images\.nasa\.gov\/details\/(iss\d+e\d+)$/gm)].map(m => m[1] + '.jpg');
+  assert.deepEqual(credited.sort(), [...hashes.keys()].sort());
   const edit = JSON.parse(text('demo/edit.json'));
   assert.equal(edit.personalized, false);
   assert.equal(edit.route, 'local');

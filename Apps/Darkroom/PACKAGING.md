@@ -1,5 +1,9 @@
 # Installing and packaging FujiKit Darkroom
 
+**[Get Darkroom](https://github.com/maam00/fujikit-darkroom/releases)** · [Upgrade and rollback](https://github.com/maam00/fujikit-darkroom/blob/main/PACKAGING.md#moving-from-an-earlier-version) · [0.7.1 download](https://github.com/maam00/fujikit/releases/tag/v0.7.1)
+
+Darkroom development and [app issues](https://github.com/maam00/fujikit-darkroom/issues) have moved. Version 0.8.0 is a release candidate. Existing versions check FujiKit releases, so the first upgrade is manual. You can keep using 0.7.1. The instructions below cover the earlier package.
+
 ## Install on an Apple silicon Mac
 
 Use macOS 15 or later. Choose the newest [release](https://github.com/maam00/fujikit/releases) with a **Darkroom DMG** and its matching checksum. Some releases contain only the Swift SDK and CLI. The ZIP contains the same app. The separate `fuji` tarball is for terminal users.

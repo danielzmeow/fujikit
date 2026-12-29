@@ -1,5 +1,9 @@
 # FujiKit Darkroom for Mac
 
+**[Get Darkroom](https://github.com/maam00/fujikit-darkroom/releases)** · [Upgrade and rollback](https://github.com/maam00/fujikit-darkroom/blob/main/PACKAGING.md#moving-from-an-earlier-version) · [0.7.1 download](https://github.com/maam00/fujikit/releases/tag/v0.7.1)
+
+Darkroom development and [app issues](https://github.com/maam00/fujikit-darkroom/issues) have moved. Version 0.8.0 is a release candidate. Existing versions check FujiKit releases, so the first upgrade is manual. You can keep using 0.7.1. The instructions below cover the earlier package.
+
 Turn one shoot into a PDF magazine, a 4:5 carousel and a set of Stories. Start with one connected camera or a folder. The automatic first edit runs locally on the Mac, with no account, cloud model or separate installation of Dial In required.
 
 ## Get the app

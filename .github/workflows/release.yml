@@ -77,10 +77,15 @@ jobs:
           # Keep hand-written notes for this tag only. A CLI-only patch should
           # never advertise the previous version's assets or capabilities.
           if awk -v tag="$GITHUB_REF_NAME" 'NR == 1 { ok = ($1 == "##" && $2 == "FujiKit" && "v" $3 == tag) } END { exit !ok }' RELEASE.md; then
-            echo "path=RELEASE.md" >> "$GITHUB_OUTPUT"
+            cat RELEASE.md > "$RUNNER_TEMP/notes.md"
+            printf '\n\n' >> "$RUNNER_TEMP/notes.md"
           else
+            : > "$RUNNER_TEMP/notes.md"
             echo "generate=true" >> "$GITHUB_OUTPUT"
           fi
+          # Older Darkroom apps open the latest SDK release for their first upgrade.
+          cat .github/darkroom.md >> "$RUNNER_TEMP/notes.md"
+          echo "path=$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3

@@ -16,7 +16,7 @@ Contributions are welcome — especially **camera & firmware qualification recor
 
 ### Toolkit website and reference app
 
-The Swift library and CLI are the root package. Keep UI, personal photo preferences, and app-specific dependencies in the separate package under `Apps/Darkroom`. A CLI release can ship without a new app build.
+The Swift library and CLI live in the root package. Send Mac UI, personal selection and app packaging changes to [Darkroom](https://github.com/maam00/fujikit-darkroom). Report camera behavior and SDK issues here. Existing issue reports stay open in their original repository. We keep the earlier `Apps/Darkroom` package available for existing build scripts during the transition.
 
 The site source lives in `site/`. The `gh-pages` branch holds the generated Darkroom edition under `demo/` and the X100VI comparison under `looks/`. Keep both directories intact when copying the site source to a Pages worktree. Never publish a development checkout, private photographs, or a user's edit receipt.
 

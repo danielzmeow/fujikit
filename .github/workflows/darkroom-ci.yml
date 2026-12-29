@@ -40,3 +40,32 @@ jobs:
         timeout-minutes: 15
         run: |
           Apps/Darkroom/build.sh
+
+  consumer:
+    name: Standalone Darkroom against this SDK
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: maam00/fujikit-darkroom
+          ref: 02575fc8b8bd79d013e7eefa31e0c2e7f5cf3d16
+          path: standalone
+          persist-credentials: false
+      - name: Check the sample against the published gallery manifest
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          prefix = "demo/photographs/"
+          media = json.loads(Path("Tests/RecipeSite/demo-manifest.json").read_text())
+          hashes = {path.name: sha256(path.read_bytes()).hexdigest() for path in Path("standalone/Sample").iterdir()}
+          if hashes != {key[len(prefix):]: value for key, value in media.items() if key.startswith(prefix)}:
+              raise SystemExit("Review sample changes before updating the pinned Darkroom commit.")
+          PY
+      - name: Run the independent app tests without changing its release pin
+        run: standalone/scripts/test-sdk.sh "$GITHUB_WORKSPACE"
