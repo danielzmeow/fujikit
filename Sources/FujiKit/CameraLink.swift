@@ -163,6 +163,23 @@ extension CameraLinking {
     }
 }
 
+/// Check the entire request before connecting. After the adapter verifies write permission,
+/// validate against the actual model before backing up or changing any target.
+struct SlotLoadPlan {
+    private let placements: [FujiSettingsFile.LookPlacement]
+
+    init(_ placements: [FujiSettingsFile.LookPlacement], protectedSlots: Set<Int>) throws {
+        try SlotBackup.validateTargets(placements.map(\.slot), protected: protectedSlots)
+        for placement in placements { try placement.recipe.validate() }
+        self.placements = placements
+    }
+
+    func orderedTargets(for model: String) throws -> [FujiSettingsFile.LookPlacement] {
+        for placement in placements { try placement.recipe.validate(for: model) }
+        return placements.sorted { $0.slot < $1.slot }
+    }
+}
+
 public actor CameraLink: CameraLinking {
     private let camera: FujiCamera
     private let searchTimeout: Duration
@@ -237,15 +254,13 @@ public actor CameraLink: CameraLinking {
 
     public func load(placements: [FujiSettingsFile.LookPlacement], protectedSlots: Set<Int> = [],
                      onBackup: @Sendable (SlotBackup) throws -> Void, onSlot: @Sendable (SlotReport) -> Void = { _ in }) async throws -> LoadReport {
-        try SlotBackup.validateTargets(placements.map(\.slot), protected: protectedSlots)
-        for p in placements { try p.recipe.validate() }
+        let plan = try SlotLoadPlan(placements, protectedSlots: protectedSlots)
         if !connected { try await connect() }
         let info = await camera.deviceInfo
         let model = info.model
         try CameraCompatibility.requireUSBWrite(model: model, firmware: info.deviceVersion)
         try CameraCompatibility.requireRecipeModel(model)
-        for p in placements { try p.recipe.validate(for: model) }
-        let targets = placements.sorted { $0.slot < $1.slot }
+        let targets = try plan.orderedTargets(for: model)
         let backup = try await snapshot(targets.map(\.slot))
         lastBackup = backup
         guard backup.hasCameraIdentity else {

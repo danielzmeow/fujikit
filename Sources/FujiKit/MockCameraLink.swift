@@ -73,7 +73,7 @@ public final class MockCameraLink: CameraLinking {
     private func snapshot(_ slot: Int) -> SlotSnapshot {
         if let stored = written.withLock({ $0[slot]?.snapshot }) { return stored }
         let recipe = Recipe(name: "C\(slot)", filmSim: .provia)
-        let props = SlotEncoder.writes(for: recipe).map { RawProp(id: $0.propID, bytes: $0.bytes) }
+        let props = SlotEncoder.writes(for: recipe, model: model).map { RawProp(id: $0.propID, bytes: $0.bytes) }
         return SlotSnapshot(slot: slot, name: recipe.slotName, rawProps: props)
     }
 
@@ -146,23 +146,20 @@ public final class MockCameraLink: CameraLinking {
 
     public func load(placements: [FujiSettingsFile.LookPlacement], protectedSlots: Set<Int> = [],
                      onBackup: @Sendable (SlotBackup) throws -> Void, onSlot: @Sendable (SlotReport) -> Void = { _ in }) async throws -> LoadReport {
-        try SlotBackup.validateTargets(placements.map(\.slot), protected: protectedSlots)
-        let looks = placements.map(\.recipe)
-        guard looks.count <= 7 else {
-            let e = CameraError.invalid("At most 7 looks fit (C1–C7); got \(looks.count).")
-            broadcaster.send(.failed(reason: e.reason))
-            throw e
-        }
+        let plan = try SlotLoadPlan(placements, protectedSlots: protectedSlots)
         if !isConnected { try await connect() }
         try requireWritable()
+        // A custom model with "mock" firmware remains usable for fictional demos.
+        if firmware != "mock" { try CameraCompatibility.requireRecipeModel(model) }
+        let targets = try plan.orderedTargets(for: model)
         var reports: [FujiCamera.WriteReport] = []
         let expected = generation.withLock { $0 }
-        let before = placements.map { snapshot($0.slot) }
+        let before = targets.map { snapshot($0.slot) }
         let backup = SlotBackup(model: model, serial: "mock", firmware: firmware, slots: before)
         try onBackup(backup)
-        for (p, previous) in zip(placements, before) {
+        for (p, previous) in zip(targets, before) {
             let slot = p.slot, look = p.recipe
-            broadcaster.send(.writing(slot: slot, of: looks.count))
+            broadcaster.send(.writing(slot: slot, of: targets.count))
             do {
                 try await Task.sleep(for: perSlot)
             } catch {
@@ -183,7 +180,7 @@ public final class MockCameraLink: CameraLinking {
                 broadcaster.send(.failed(reason: e.reason))
                 throw e
             }
-            var writes = SlotEncoder.writes(for: look)
+            var writes = SlotEncoder.writes(for: look, base: previous.rawProps, model: model)
             var rejected: [String] = []
             var hints: [String] = []
             if case .rejects(let id) = scenario, let idx = writes.firstIndex(where: { $0.propID == id }) {
