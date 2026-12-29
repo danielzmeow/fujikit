@@ -9,7 +9,7 @@ body:
 
         In Darkroom, choose **Review report** and copy only the text shown. Leave the hardware test boxes unchecked. A manual lookup is a request for support. A USB identification is a read-only observation.
 
-        For the supervised test, review and submit only the real camera’s final `record.json`. Rehearsals cannot qualify hardware. Remove the serial suffix if sharing output from `fuji info --json`.
+        For the supervised test, review and submit only the real camera’s final `record.json`. Rehearsals cannot qualify hardware. For identification alone, use `fuji info --report`. If using the older `fuji info --json`, remove the serial suffix.
   - type: input
     id: model
     attributes:
@@ -58,7 +58,7 @@ body:
   - type: textarea
     id: record
     attributes:
-      label: Redacted output from Darkroom, `fuji info`, `fuji qualify-guide` or `fuji qualify-usb`
+      label: Redacted output from Darkroom, `fuji info --report`, `fuji qualify-guide` or `fuji qualify-usb`
       render: json
     validations:
       required: true

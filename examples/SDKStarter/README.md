@@ -26,10 +26,10 @@ Restored C7 from disk. All seven slots match the original bank.
 
 ## Use the same code in your app
 
-In Xcode, add `https://github.com/maam00/fujikit.git` at version `0.4.0` and link the **FujiKit** library. For SwiftPM, use these entries in your package dependencies and target dependencies respectively.
+In Xcode, add `https://github.com/maam00/fujikit.git` at version `0.9.1` or later in the 0.x series and link the **FujiKit** library. For SwiftPM, use these entries in your package dependencies and target dependencies respectively.
 
 ```swift
-.package(url: "https://github.com/maam00/fujikit.git", exact: "0.4.0")
+.package(url: "https://github.com/maam00/fujikit.git", from: "0.9.1")
 ```
 
 ```swift

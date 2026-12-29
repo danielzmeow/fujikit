@@ -146,8 +146,8 @@ Homebrew installs the `fuji` command. To use the sample recipes below outside a 
 
 ```sh
 mkdir -p examples/recipes
-curl -fsSL --no-clobber -o examples/recipes/classic-chrome-day.json https://raw.githubusercontent.com/maam00/fujikit/v0.4.0/examples/recipes/classic-chrome-day.json
-curl -fsSL --no-clobber -o examples/recipes/street-chrome.json https://raw.githubusercontent.com/maam00/fujikit/v0.4.0/examples/recipes/street-chrome.json
+curl -fsSL --no-clobber -o examples/recipes/classic-chrome-day.json https://raw.githubusercontent.com/maam00/fujikit/v0.9.1/examples/recipes/classic-chrome-day.json
+curl -fsSL --no-clobber -o examples/recipes/street-chrome.json https://raw.githubusercontent.com/maam00/fujikit/v0.9.1/examples/recipes/street-chrome.json
 ```
 
 Preview how the Street Chrome recipe translates to in-camera RAW settings. This runs offline and leaves your camera untouched.
@@ -265,7 +265,7 @@ Building a client in Rust, TypeScript, Python, or another language? Verify again
 - **USB qualification trace:** [`conformance/qualify-usb.trace.json`](conformance/qualify-usb.trace.json) (12 simulated scenarios)
 - **Executable safety contract:** [`conformance/safety-contract.v1.json`](conformance/safety-contract.v1.json) (USB slot writes, import allowlist, BLE GATT guard)
 - **Portable protocol fixtures:** [`conformance/ble-wake-v1/`](conformance/ble-wake-v1/) (BLE AP-wake state machine), [`conformance/x-t4-usb-v1/`](conformance/x-t4-usb-v1/) (X-T4 slot preflight), and [`conformance/raw-usb.v1.json`](conformance/raw-usb.v1.json) (USB RAW conversion sequence)
-- **Recipe interchange:** [Recipe Exchange v1](docs/RECIPE-EXCHANGE.md) ([vectors](conformance/recipe-v1/)) and [Recipe Archive v2](docs/RECIPE-ARCHIVE.md) ([adapters](conformance/recipe-archive-v2/), [client survival matrix](conformance/clients/), or download the standalone [RecipeStarter](https://github.com/maam00/fujikit/releases/download/v0.9.0/RecipeStarter.zip))
+- **Recipe interchange:** [Recipe Exchange v1](docs/RECIPE-EXCHANGE.md) ([vectors](conformance/recipe-v1/)) and [Recipe Archive v2](docs/RECIPE-ARCHIVE.md) ([adapters](conformance/recipe-archive-v2/), [client survival matrix](conformance/clients/), or download the standalone [RecipeStarter](https://github.com/maam00/fujikit/releases/download/v0.9.1/RecipeStarter.zip))
 - **Firmware lookup helpers:** [`records/usb-slots-v1.json`](records/usb-slots-v1.json), [Python lookup](examples/usb_catalog/), and [report preflight](examples/usb_catalog/preflight.py)
 
 ---
@@ -361,10 +361,10 @@ Live testing requires the owner to explicitly opt in. It **temporarily replaces 
 Slot writes are blocked on these bodies today, and `fuji qualify-usb` refuses before reading or writing anything. The first step is a read-only report:
 
 ```sh
-fuji info --json
+fuji info --report
 ```
 
-See **[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)** and open an **[Add Camera](.github/ISSUE_TEMPLATE/add_camera.yml)** issue with the output. Check it for your serial number before posting.
+See **[`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md)** and open an **[Add Camera](.github/ISSUE_TEMPLATE/add_camera.yml)** issue with the output. Review the report before posting. Keep backups and device identifiers private.
 
 ### Not on a Mac, or porting the qualification flow?
 
@@ -391,7 +391,7 @@ The tools below live **outside** the core `FujiKit` Swift package and `fuji` CLI
 | --- | --- | --- |
 | **Browser Lab & WebUSB SDK** | Experimental TypeScript/WebUSB prototype and virtual X100VI workbench. **Simulator-verified only** — zero hardware verification on physical cameras; build locally from `browser/` (not on npm). | [Browser Lab](https://maam00.github.io/fujikit/lab/) · [Virtual X100VI](https://maam00.github.io/fujikit/lab/#simulator) · [`browser/`](browser/) · [Offline kit release](https://github.com/maam00/fujikit/releases/download/web-v0.1.0-preview.1/FujiKit-Web.zip) |
 | **Recipe Exchange Web Editor** | Static browser editor and validator for Recipe Exchange v1 files. Runs entirely client-side with zero network calls. | [Recipe Exchange](https://maam00.github.io/fujikit/recipes/) · [v1 spec](docs/RECIPE-EXCHANGE.md) · [v2 archives](docs/RECIPE-ARCHIVE.md) |
-| **Offline Film Simulation Previews (`PreviewKit` & `benchmarks/`)** | Approximate offline previews of 20 measured X100VI looks, plus an X-Trans sensor experiment and local Python benchmark/calibration scripts (`benchmarks/`, installed locally from checkout — not on PyPI). | [Looks gallery](https://maam00.github.io/fujikit/looks/) · [Sensor experiment](https://maam00.github.io/fujikit/sensor.html) · [`PreviewKit/`](PreviewKit/) · [`benchmarks/`](benchmarks/) · [`examples/StudioStarter`](examples/StudioStarter) ([ZIP](https://github.com/maam00/fujikit/releases/download/v0.9.0/StudioStarter.zip)) |
+| **Offline Film Simulation Previews (`PreviewKit` & `benchmarks/`)** | Approximate offline previews of 20 measured X100VI looks, plus an X-Trans sensor experiment and local Python benchmark/calibration scripts (`benchmarks/`, installed locally from checkout — not on PyPI). | [Looks gallery](https://maam00.github.io/fujikit/looks/) · [Sensor experiment](https://maam00.github.io/fujikit/sensor.html) · [`PreviewKit/`](PreviewKit/) · [`benchmarks/`](benchmarks/) · [`examples/StudioStarter`](examples/StudioStarter) ([ZIP](https://github.com/maam00/fujikit/releases/download/v0.9.1/StudioStarter.zip)) |
 | **Darkroom for Mac** | Optional reference Mac app connecting [Dial In](https://github.com/maam00/dialin-tools), in-camera RAW conversion, and local photo layouts. Separate Swift package. | [`Apps/Darkroom`](Apps/Darkroom) · [Packaging notes](Apps/Darkroom/PACKAGING.md) |
 | **Android Read-Only Starter** | Experimental read-only base-settings reader targeting X-T50 1.32. **Simulator-verified only** — zero physical camera verification and zero USB write support. | [`examples/AndroidStarter/`](examples/AndroidStarter/) |
 
@@ -403,8 +403,8 @@ The tools below live **outside** the core `FujiKit` Swift package and `fuji` CLI
 # Run the core offline Swift test suite without a camera
 make test
 
-# Check the public Swift API against v0.9.0 and run sample clients
-swift package diagnose-api-breaking-changes v0.9.0 --products FujiKit
+# Check the public Swift API against v0.9.1 and run sample clients
+swift package diagnose-api-breaking-changes v0.9.1 --products FujiKit
 swift test --package-path examples/SDKStarter
 swift test --package-path examples/WirelessStarter
 swift test --package-path examples/TetherStarter
