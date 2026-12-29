@@ -44,6 +44,25 @@ struct CLIEntryPointTests {
         }
     }
 
+    @Test func extractRecipeIsAnOutputFlag() async throws {
+        let photo = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".JPG")
+        try SyntheticJPEG.make(dateTimeOriginal: "2026:12:24 12:00:00", filmMode: 0x600).write(to: photo)
+        defer { try? FileManager.default.removeItem(at: photo) }
+
+        let args = ["extract", photo.path, "--recipe"]
+        for form in [args, ["extract", "--recipe", photo.path, "--name", "Test"]] {
+            let options = CLI.Options(form)
+            #expect(options.parseError == nil)
+            #expect(options.flags.contains("--recipe"))
+            #expect(options.positional == [photo.path])
+        }
+        #expect(await CLI.run(args) == 0)
+        for command in ["write-test", "qualify-usb", "rawconv", "ble-trial-prepare"] {
+            #expect(CLI.Options([command, "--recipe"]).parseError != nil)
+            #expect(CLI.Options([command, "--recipe", "look.json"]).values["--recipe"] == "look.json")
+        }
+    }
+
     @Test func browserArchivesHaveAnExplicitBoundary() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

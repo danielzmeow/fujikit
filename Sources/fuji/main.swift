@@ -59,7 +59,10 @@ enum CLI {
                 "--to", "--model", "--firmware", "--existing", "--base-dr", "--expect-digest",
             ]
             while let a = it.next() {
-                if valued.contains(a) || a == "--set" {
+                // extract emits a recipe. Other commands take a recipe file as input.
+                if command == "extract", a == "--recipe" {
+                    flags.insert(a)
+                } else if valued.contains(a) || a == "--set" {
                     guard let value = it.next(), !value.isEmpty, !value.hasPrefix("--"), value != "-h" else {
                         parseError = .invalid("Missing value for \(a). Nothing was written.")
                         return
